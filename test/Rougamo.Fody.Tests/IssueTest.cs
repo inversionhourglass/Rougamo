@@ -345,4 +345,300 @@ public class IssueTest
 
         Assert.Equal(["OnEntry", "OnSuccess", "OnExit"], logs);
     }
+
+#if NET11_0_OR_GREATER
+    // Issue #113 针对 .NET 11 runtime-async 原生织入进行端到端验证。
+    // （在旧 TFM 的 WeavingAsync 状态机路径上，vPersistentInnerException 作为局部变量存在既有缺陷，跨 await 会丢失异常，待单独 PR 修复。）
+    [Fact]
+    public async Task Issue113StandardReturnTypesTest()
+    {
+        var instance = Assembly.GetInstance(nameof(Issue113));
+        var logs = new List<string>();
+
+        await (Task)instance.TaskCompleted(logs);
+        Assert.Equal(["OnEntryAsync", "Body", "OnSuccessAsync:", "OnExitAsync"], logs);
+        logs.Clear();
+
+        await (Task)instance.TaskYield(logs);
+        Assert.Equal(["OnEntryAsync", "BeforeYield", "AfterYield", "OnSuccessAsync:", "OnExitAsync"], logs);
+        logs.Clear();
+
+        var taskInt = await (Task<int>)instance.TaskResultCompleted(logs);
+        Assert.Equal(42, taskInt);
+        Assert.Equal(["OnEntryAsync", "Body", "OnSuccessAsync:42", "OnExitAsync"], logs);
+        logs.Clear();
+
+        var taskStr = await (Task<string>)instance.TaskResultYield(logs);
+        Assert.Equal("ok", taskStr);
+        Assert.Equal(["OnEntryAsync", "BeforeYield", "AfterYield", "OnSuccessAsync:ok", "OnExitAsync"], logs);
+        logs.Clear();
+
+        await (ValueTask)instance.ValueTaskCompleted(logs);
+        Assert.Equal(["OnEntryAsync", "Body", "OnSuccessAsync:", "OnExitAsync"], logs);
+        logs.Clear();
+
+        await (ValueTask)instance.ValueTaskYield(logs);
+        Assert.Equal(["OnEntryAsync", "BeforeYield", "AfterYield", "OnSuccessAsync:", "OnExitAsync"], logs);
+        logs.Clear();
+
+        var vtInt = await (ValueTask<int>)instance.ValueTaskResultCompleted(logs);
+        Assert.Equal(7, vtInt);
+        Assert.Equal(["OnEntryAsync", "Body", "OnSuccessAsync:7", "OnExitAsync"], logs);
+        logs.Clear();
+
+        var vtStr = await (ValueTask<string>)instance.ValueTaskResultYield(logs);
+        Assert.Equal("vt-ok", vtStr);
+        Assert.Equal(["OnEntryAsync", "BeforeYield", "AfterYield", "OnSuccessAsync:vt-ok", "OnExitAsync"], logs);
+    }
+
+    [Fact]
+    public async Task Issue113WrapperAndFallbackTest()
+    {
+        var instance = Assembly.GetInstance(nameof(Issue113));
+        var logs = new List<string>();
+
+        await (Task)instance.WrapperTaskCompleted(logs);
+        Assert.Equal(["OnEntryAsync", "Wrapper", "OnSuccessAsync:", "OnExitAsync"], logs);
+        logs.Clear();
+
+        await (Task)instance.WrapperTaskPending(logs);
+        Assert.Equal(["OnEntryAsync", "Wrapper", "OnSuccessAsync:", "OnExitAsync"], logs);
+        logs.Clear();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => (Task)instance.WrapperTaskSyncThrow(logs));
+        Assert.Equal(["OnEntryAsync", "WrapperThrow", "OnExceptionAsync:InvalidOperationException", "OnExitAsync"], logs);
+        logs.Clear();
+
+        var wrapInt = await (Task<int>)instance.WrapperTaskResult(logs);
+        Assert.Equal(123, wrapInt);
+        Assert.Equal(["OnEntryAsync", "Wrapper", "OnSuccessAsync:123", "OnExitAsync"], logs);
+        logs.Clear();
+
+        await (ValueTask)instance.WrapperValueTask(logs);
+        Assert.Equal(["OnEntryAsync", "Wrapper", "OnSuccessAsync:", "OnExitAsync"], logs);
+        logs.Clear();
+
+        var wrapVtStr = await (ValueTask<string>)instance.WrapperValueTaskResult(logs);
+        Assert.Equal("vt-wrap", wrapVtStr);
+        Assert.Equal(["OnEntryAsync", "Wrapper", "OnSuccessAsync:vt-wrap", "OnExitAsync"], logs);
+        logs.Clear();
+
+        await (Task)instance.SynchronizedTask(logs);
+        Assert.Equal(["OnEntryAsync", "SyncBody", "OnSuccessAsync:", "OnExitAsync"], logs);
+    }
+
+    [Fact]
+    public async Task Issue113HookCombinationsTest()
+    {
+        var instance = Assembly.GetInstance(nameof(Issue113));
+        var logs = new List<string>();
+
+        var syncRes = await (Task<int>)instance.SyncHooksSuccess(logs);
+        Assert.Equal(10, syncRes);
+        Assert.Equal(["OnEntry", "Body", "OnSuccess:10", "OnExit"], logs);
+        logs.Clear();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => (Task)instance.SyncHooksThrow(logs));
+        Assert.Equal(["OnEntry", "Body", "OnException:InvalidOperationException", "OnExit"], logs);
+        logs.Clear();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => (Task)instance.SyncExAsyncExitThrow(logs));
+        Assert.Equal(["OnEntry", "Body", "OnException", "OnExitAsync"], logs);
+        logs.Clear();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => (Task)instance.AsyncExSyncExitThrow(logs));
+        Assert.Equal(["OnEntryAsync", "Body", "OnExceptionAsync", "OnExit"], logs);
+        logs.Clear();
+
+        await (Task)instance.MultiMoOrder(logs);
+        Assert.Equal(["Entry:1", "Entry:2", "Body", "Success:2", "Success:1", "Exit:2", "Exit:1"], logs);
+    }
+
+    [Fact]
+    public async Task Issue113ReplaceHandleRetryRewriteTest()
+    {
+        var instance = Assembly.GetInstance(nameof(Issue113));
+        var logs = new List<string>();
+
+        Assert.Equal("replaced", await (Task<string>)instance.EntryReplaceAsyncExit(logs));
+        Assert.Equal(["OnEntryAsync", "OnExitAsync"], logs);
+        logs.Clear();
+
+        Assert.Equal(88, await (ValueTask<int>)instance.EntryReplaceSyncExit(logs));
+        Assert.Equal(["OnEntryAsync", "OnExit"], logs);
+        logs.Clear();
+
+        await (Task)instance.EntryReplaceVoidTask(logs);
+        Assert.Equal(["OnEntryAsync", "OnExitAsync"], logs);
+        logs.Clear();
+
+        Assert.Equal("new-value", await (Task<string>)instance.SuccessReplace(logs));
+        Assert.Equal(["Body", "OnSuccessAsync:old-value", "OnExitAsync"], logs);
+        logs.Clear();
+
+        await (Task)instance.ExceptionHandleVoidTask(logs);
+        Assert.Equal(["Body", "OnExceptionAsync", "OnExitAsync"], logs);
+        logs.Clear();
+
+        Assert.Equal("fallback", await (Task<string>)instance.ExceptionHandleTaskResult(logs));
+        Assert.Equal(["Body", "OnExceptionAsync", "OnExitAsync"], logs);
+        logs.Clear();
+
+        Assert.Equal(999, await (ValueTask<int>)instance.ExceptionHandleValueTaskResult(logs));
+        Assert.Equal(["Body", "OnExceptionAsync", "OnExitAsync"], logs);
+        logs.Clear();
+
+        Assert.Equal(555, await (Task<int>)instance.SyncExceptionHandleTaskResult(logs));
+        Assert.Equal(["Body", "OnException", "OnExit"], logs);
+        logs.Clear();
+
+        Assert.Equal(321, await (Task<int>)instance.RetryOnException(logs));
+        Assert.Equal(["OnEntryAsync", "Try", "OnExceptionAsync:1", "Try", "OnSuccessAsync:0", "OnExitAsync"], logs);
+        logs.Clear();
+
+        await (Task)instance.RetryOnSuccess(logs);
+        Assert.Equal(["OnEntryAsync", "Try", "OnSuccessAsync:1", "Try", "OnSuccessAsync:0", "OnExitAsync"], logs);
+        logs.Clear();
+
+        var rewritten = await (Task<(string, int)>)instance.RewriteArgs(logs, "origin", 1);
+        Assert.Equal(("rewritten", 99), rewritten);
+    }
+
+    [Fact]
+    public async Task Issue113LifetimeStructGenericAndCompatTest()
+    {
+        var instance = Assembly.GetInstance(nameof(Issue113));
+        var objLogs = new List<object>();
+
+        await (Task)instance.PooledNormal(objLogs);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => (Task)instance.PooledThrow(objLogs));
+        await (Task)instance.PooledNormal(objLogs);
+        Assert.Same(objLogs[0], objLogs[3]);
+        Assert.Same(objLogs[0], objLogs[5]);
+        objLogs.Clear();
+
+        await (Task)instance.SingletonNormal(objLogs);
+        await (Task)instance.SingletonNormal(objLogs);
+        Assert.Same(objLogs[0], objLogs[3]);
+        objLogs.Clear();
+
+        await (Task)instance.TransientNormal(objLogs);
+        await (Task)instance.TransientNormal(objLogs);
+        Assert.NotSame(objLogs[0], objLogs[3]);
+        objLogs.Clear();
+
+        // Struct & generic struct
+        var structInstance = Assembly.GetInstance(nameof(Issue113Struct));
+        structInstance.Value = 10;
+        Assert.Equal(15, await (Task<int>)structInstance.ComputeAsync(objLogs, 5));
+        Assert.Equal(10, ((dynamic)objLogs[0]).Value);
+        Assert.Equal("Success:15", objLogs[1]);
+        objLogs.Clear();
+
+        Assert.Equal(17, await (ValueTask<int>)structInstance.RetryComputeAsync(objLogs, 7));
+        Assert.Equal(10, ((dynamic)objLogs[0]).Value);
+        Assert.Equal("Try", objLogs[1]);
+        Assert.Equal("OnExceptionAsync", objLogs[2]);
+        Assert.Equal("Success:17", objLogs[3]);
+        objLogs.Clear();
+
+        var gStructInstance = Assembly.GetInstance("Issue113GenericStruct`1", false, t => t.MakeGenericType(typeof(string)));
+        gStructInstance.Value = "hello";
+        Assert.Equal("hello", await (ValueTask<string>)gStructInstance.GetAsync(objLogs));
+        Assert.Equal("hello", ((dynamic)objLogs[0]).Value);
+        Assert.Equal("Success:hello", objLogs[1]);
+
+        // Generic class & generic methods
+        var genInstance = Assembly.GetInstance("Issue113Generic`1", false, t => t.MakeGenericType(typeof(string)));
+        var logs = new List<string>();
+        Assert.Equal(42, await (Task<int>)genInstance.EchoTaskAsync<int>(logs, 42));
+        Assert.Equal(["OnEntryAsync", "OnSuccessAsync:42", "OnExitAsync"], logs);
+        logs.Clear();
+
+        Assert.Equal(9L, await (ValueTask<long?>)genInstance.EchoValueTaskAsync<long?>(logs, 9L));
+        Assert.Equal(["OnEntryAsync", "OnSuccessAsync:9", "OnExitAsync"], logs);
+        logs.Clear();
+
+        var listRes = await (Task<List<int>>)genInstance.WrapListAsync<int>(logs, "a", 5);
+        Assert.Equal([5], listRes);
+
+        logs.Clear();
+        Assert.Null(await (Task<string>)genInstance.ReplaceAsync<string>(logs, "origin"));
+        Assert.Equal(["OnSuccessAsync:origin", "OnExitAsync"], logs);
+
+        logs.Clear();
+        Assert.Null(await (Task<long?>)genInstance.HandleAsync<long?>(logs));
+        Assert.Equal(["OnExceptionAsync", "OnExitAsync"], logs);
+
+        logs.Clear();
+        await Assert.ThrowsAsync<NullReferenceException>(() => (Task<int>)genInstance.HandleAsync<int>(logs));
+
+        logs.Clear();
+        Assert.Equal("replaced-generic", await (Task<string>)genInstance.ReplaceStringAsync(logs, "origin"));
+        Assert.Equal(["OnSuccessAsync:origin", "OnExitAsync"], logs);
+
+        logs.Clear();
+        Assert.Equal(777, await (Task<int>)genInstance.HandleIntAsync(logs));
+        Assert.Equal(["OnExceptionAsync", "OnExitAsync"], logs);
+
+        // Same-assembly compatibility: async void & IAsyncEnumerable<int>
+        logs.Clear();
+        var tcs = new TaskCompletionSource<bool>();
+        instance.AsyncVoidCompat(logs, tcs);
+        await tcs.Task;
+        Assert.Contains("OnEntry", logs);
+        Assert.Contains("AsyncVoidBody", logs);
+
+        logs.Clear();
+        var items = new List<int>();
+        await foreach (var item in (IAsyncEnumerable<int>)instance.AsyncEnumerableCompat(logs))
+        {
+            items.Add(item);
+        }
+        Assert.Equal([1, 2], items);
+        Assert.Equal(["OnEntryAsync", "BeforeYield", "OnSuccessAsync:", "OnExitAsync"], logs);
+    }
+
+    [Fact]
+    public void Issue113RuntimeAsyncMetadataTest()
+    {
+        const int MethodImplAsync = 0x2000;
+        var issue113Type = Assembly.GetType("Issues.Issue113")!;
+
+        // 1. Native runtime-async method: proxy & $Rougamo_ both have 0x2000, no AsyncStateMachineAttribute, no nested state machine
+        var taskYield = issue113Type.GetMethod(nameof(Issue113.TaskYield))!;
+        var taskYieldActual = issue113Type.GetMethod($"$Rougamo_{nameof(Issue113.TaskYield)}", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        Assert.NotEqual(0, (int)taskYield.MethodImplementationFlags & MethodImplAsync);
+        Assert.NotEqual(0, (int)taskYieldActual.MethodImplementationFlags & MethodImplAsync);
+        Assert.Null(taskYield.GetCustomAttributes(typeof(System.Runtime.CompilerServices.AsyncStateMachineAttribute), false).FirstOrDefault());
+        Assert.Contains(taskYield.GetCustomAttributes(typeof(System.Diagnostics.StackTraceHiddenAttribute), false), _ => true);
+
+        var nestedStateMachines = issue113Type.GetNestedTypes(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)
+            .Where(t => typeof(System.Runtime.CompilerServices.IAsyncStateMachine).IsAssignableFrom(t))
+            .Select(t => t.Name)
+            .ToArray();
+        Assert.DoesNotContain(nestedStateMachines, name => name.Contains(nameof(Issue113.TaskYield)));
+        Assert.DoesNotContain(nestedStateMachines, name => name.Contains(nameof(Issue113.WrapperTaskCompleted)));
+
+        // 2. Upgraded non-async wrapper method: proxy has 0x2000, $Rougamo_ does NOT have 0x2000
+        var wrapper = issue113Type.GetMethod(nameof(Issue113.WrapperTaskCompleted))!;
+        var wrapperActual = issue113Type.GetMethod($"$Rougamo_{nameof(Issue113.WrapperTaskCompleted)}", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        Assert.NotEqual(0, (int)wrapper.MethodImplementationFlags & MethodImplAsync);
+        Assert.Equal(0, (int)wrapperActual.MethodImplementationFlags & MethodImplAsync);
+
+        // 3. Synchronized non-async Task method: safely fell back, proxy does NOT have 0x2000
+        var syncTask = issue113Type.GetMethod(nameof(Issue113.SynchronizedTask))!;
+        Assert.Equal(0, (int)syncTask.MethodImplementationFlags & MethodImplAsync);
+
+        // 4. Assembly compiled WITHOUT runtime-async=on keeps AsyncStateMachineAttribute on async methods
+        var patternAsm = new WeavedAssembly("PatternUsage");
+        var clsType = patternAsm.GetType("PatternUsage.ClsAB")!;
+        var legacyAsync = clsType.GetMethod("PublicSingleGenericAsync");
+        if (legacyAsync != null)
+        {
+            Assert.Equal(0, (int)legacyAsync.MethodImplementationFlags & MethodImplAsync);
+            Assert.NotNull(legacyAsync.GetCustomAttributes(typeof(System.Runtime.CompilerServices.AsyncStateMachineAttribute), false).FirstOrDefault());
+        }
+    }
+#endif
 }

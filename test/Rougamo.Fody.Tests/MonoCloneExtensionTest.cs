@@ -1,5 +1,9 @@
 using Mono.Cecil;
+using Mono.Cecil.Cil;
+using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Threading.Tasks;
 using Xunit;
 
 namespace Rougamo.Fody.Tests;
@@ -63,5 +67,113 @@ public class MonoCloneExtensionTest
         Assert.Same(gpU, gpT.Constraints[0].ConstraintType);
         Assert.Same(gpT, ((GenericInstanceType)methodDef.Parameters[0].ParameterType).GenericArguments[0]);
         Assert.Same(gpT, ((ArrayType)methodDef.Parameters[1].ParameterType).ElementType);
+    }
+
+    private static ModuleDefinition CreateTestModule()
+    {
+        var resolver = new DefaultAssemblyResolver();
+        resolver.AddSearchDirectory(Path.GetDirectoryName(typeof(object).Assembly.Location)!);
+        resolver.AddSearchDirectory(Path.GetDirectoryName(typeof(ValueTask).Assembly.Location)!);
+        return ModuleDefinition.CreateModule(nameof(MonoCloneExtensionTest), new ModuleParameters
+        {
+            Kind = ModuleKind.Dll,
+            AssemblyResolver = resolver
+        });
+    }
+
+    [Fact]
+    public void Clone_RuntimeAsyncAndGenericBody_PreservesImplAttributesAndRemapsBodyReferences()
+    {
+        var module = CreateTestModule();
+        var typeDef = new TypeDefinition("Ns", "RuntimeAsyncHolder", TypeAttributes.Public | TypeAttributes.Class, module.TypeSystem.Object);
+        module.Types.Add(typeDef);
+
+        // 构造泛型辅助方法 AwaitStub<T>(Task<T>) 用于模拟 AsyncHelpers.Await<T>
+        var taskDef = module.ImportReference(typeof(Task<>));
+        var awaitStub = new MethodDefinition("AwaitStub", MethodAttributes.Public | MethodAttributes.Static, module.TypeSystem.Void);
+        var awaitGp = new GenericParameter("T", awaitStub);
+        awaitStub.GenericParameters.Add(awaitGp);
+        var awaitTaskOfT = new GenericInstanceType(taskDef);
+        awaitTaskOfT.GenericArguments.Add(awaitGp);
+        awaitStub.Parameters.Add(new ParameterDefinition("task", ParameterAttributes.None, awaitTaskOfT));
+        awaitStub.ReturnType = awaitGp;
+        typeDef.Methods.Add(awaitStub);
+
+        // Task<T> M<T>(Task<T> task) with ImplAttributes = Async (0x2000) | NoInlining
+        var methodDef = new MethodDefinition("M", MethodAttributes.Public, module.TypeSystem.Void);
+        typeDef.Methods.Add(methodDef);
+        var gpT = new GenericParameter("T", methodDef);
+        methodDef.GenericParameters.Add(gpT);
+        var taskOfT = new GenericInstanceType(taskDef);
+        taskOfT.GenericArguments.Add(gpT);
+        methodDef.ReturnType = taskOfT;
+        methodDef.Parameters.Add(new ParameterDefinition("task", ParameterAttributes.None, taskOfT));
+        methodDef.ImplAttributes = (MethodImplAttributes)0x2000 | MethodImplAttributes.NoInlining;
+
+        var listOfT = new GenericInstanceType(module.ImportReference(typeof(List<>)));
+        listOfT.GenericArguments.Add(gpT);
+        var vT = new VariableDefinition(gpT);
+        var vListT = new VariableDefinition(listOfT);
+        methodDef.Body.Variables.Add(vT);
+        methodDef.Body.Variables.Add(vListT);
+
+        var gimAwait = new GenericInstanceMethod(awaitStub);
+        gimAwait.GenericArguments.Add(gpT);
+
+        var tryStart = Instruction.Create(OpCodes.Ldarg_1);
+        var callAwait = Instruction.Create(OpCodes.Call, gimAwait);
+        var stlocT = Instruction.Create(OpCodes.Stloc, vT);
+        var initList = Instruction.Create(OpCodes.Box, listOfT);
+        var pop = Instruction.Create(OpCodes.Pop);
+        var leaveEnd = Instruction.Create(OpCodes.Leave, pop);
+        var catchStart = Instruction.Create(OpCodes.Pop);
+        var catchLeave = Instruction.Create(OpCodes.Leave, pop);
+        var ret = Instruction.Create(OpCodes.Ret);
+
+        methodDef.Body.Instructions.Add(tryStart);
+        methodDef.Body.Instructions.Add(callAwait);
+        methodDef.Body.Instructions.Add(stlocT);
+        methodDef.Body.Instructions.Add(initList);
+        methodDef.Body.Instructions.Add(leaveEnd);
+        methodDef.Body.Instructions.Add(catchStart);
+        methodDef.Body.Instructions.Add(catchLeave);
+        methodDef.Body.Instructions.Add(pop);
+        methodDef.Body.Instructions.Add(ret);
+
+        // 使用 List<T> 构造泛型异常占位 CatchType 以验证 RemapTypeReference
+        methodDef.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Catch)
+        {
+            TryStart = tryStart,
+            TryEnd = catchStart,
+            HandlerStart = catchStart,
+            HandlerEnd = pop,
+            CatchType = listOfT
+        });
+
+        var clonedMethodDef = methodDef.Clone("M2");
+        var clonedT = clonedMethodDef.GenericParameters[0];
+
+        Assert.Equal(methodDef.ImplAttributes, clonedMethodDef.ImplAttributes);
+        Assert.NotEqual(0, (int)clonedMethodDef.ImplAttributes & 0x2000);
+
+        // 局部变量类型应指向克隆后的泛型参数
+        Assert.Same(clonedT, clonedMethodDef.Body.Variables[0].VariableType);
+        var clonedListT = Assert.IsType<GenericInstanceType>(clonedMethodDef.Body.Variables[1].VariableType);
+        Assert.Same(clonedT, clonedListT.GenericArguments[0]);
+
+        // 指令操作数中的 GenericInstanceMethod 与 TypeReference 应指向克隆后的泛型参数
+        var clonedGim = Assert.IsType<GenericInstanceMethod>(clonedMethodDef.Body.Instructions[1].Operand);
+        Assert.Same(clonedT, clonedGim.GenericArguments[0]);
+        var clonedBoxType = Assert.IsType<GenericInstanceType>(clonedMethodDef.Body.Instructions[3].Operand);
+        Assert.Same(clonedT, clonedBoxType.GenericArguments[0]);
+
+        // 异常处理器 CatchType 应指向克隆后的泛型参数
+        var clonedCatchType = Assert.IsType<GenericInstanceType>(clonedMethodDef.Body.ExceptionHandlers[0].CatchType);
+        Assert.Same(clonedT, clonedCatchType.GenericArguments[0]);
+
+        // 原方法不应被污染
+        Assert.Same(gpT, methodDef.Body.Variables[0].VariableType);
+        Assert.Same(gpT, ((GenericInstanceMethod)methodDef.Body.Instructions[1].Operand).GenericArguments[0]);
+        Assert.Same(gpT, ((GenericInstanceType)methodDef.Body.ExceptionHandlers[0].CatchType).GenericArguments[0]);
     }
 }
