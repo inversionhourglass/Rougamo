@@ -154,7 +154,7 @@ public class MonoCloneExtensionTest
         var clonedT = clonedMethodDef.GenericParameters[0];
 
         Assert.Equal(methodDef.ImplAttributes, clonedMethodDef.ImplAttributes);
-        Assert.NotEqual(0, (int)clonedMethodDef.ImplAttributes & 0x2000);
+        Assert.True(clonedMethodDef.IsRuntimeAsync());
 
         // 局部变量类型应指向克隆后的泛型参数
         Assert.Same(clonedT, clonedMethodDef.Body.Variables[0].VariableType);
@@ -175,5 +175,51 @@ public class MonoCloneExtensionTest
         Assert.Same(gpT, methodDef.Body.Variables[0].VariableType);
         Assert.Same(gpT, ((GenericInstanceMethod)methodDef.Body.Instructions[1].Operand).GenericArguments[0]);
         Assert.Same(gpT, ((GenericInstanceType)methodDef.Body.ExceptionHandlers[0].CatchType).GenericArguments[0]);
+    }
+
+    [Fact]
+    public void TypeAndMethodRuntimeAsyncHelpers_WorkAsExpected()
+    {
+        var module = CreateTestModule();
+        var typeDef = new TypeDefinition("Ns", "HelperCheck", TypeAttributes.Public | TypeAttributes.Class, module.TypeSystem.Object);
+        module.Types.Add(typeDef);
+
+        var syncMethod = new MethodDefinition("Sync", MethodAttributes.Public, module.TypeSystem.Void);
+        var asyncMethod = new MethodDefinition("Async", MethodAttributes.Public, module.ImportReference(typeof(Task)))
+        {
+            ImplAttributes = (MethodImplAttributes)0x2000
+        };
+        typeDef.Methods.Add(syncMethod);
+        typeDef.Methods.Add(asyncMethod);
+
+        Assert.False(syncMethod.IsRuntimeAsync());
+        Assert.True(asyncMethod.IsRuntimeAsync());
+
+        var taskRef = module.ImportReference(typeof(Task));
+        var taskIntRef = new GenericInstanceType(module.ImportReference(typeof(Task<>)));
+        taskIntRef.GenericArguments.Add(module.TypeSystem.Int32);
+        var valueTaskRef = module.ImportReference(typeof(ValueTask));
+        var valueTaskIntRef = new GenericInstanceType(module.ImportReference(typeof(ValueTask<>)));
+        valueTaskIntRef.GenericArguments.Add(module.TypeSystem.Int32);
+
+        Assert.True(taskRef.IsStandardTaskOrValueTask());
+        Assert.True(taskIntRef.IsStandardTaskOrValueTask());
+        Assert.True(valueTaskRef.IsStandardTaskOrValueTask());
+        Assert.True(valueTaskIntRef.IsStandardTaskOrValueTask());
+        Assert.False(module.TypeSystem.Void.IsStandardTaskOrValueTask());
+        Assert.False(module.TypeSystem.Int32.IsStandardTaskOrValueTask());
+        Assert.False(typeDef.IsStandardTaskOrValueTask());
+
+        var byRefLikeAttrDef = new TypeDefinition("System.Runtime.CompilerServices", "IsByRefLikeAttribute", TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Sealed, module.ImportReference(typeof(Attribute)));
+        var byRefLikeCtorDef = new MethodDefinition(".ctor", MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName, module.TypeSystem.Void);
+        byRefLikeAttrDef.Methods.Add(byRefLikeCtorDef);
+        module.Types.Add(byRefLikeAttrDef);
+
+        var refStructDef = new TypeDefinition("Ns", "MyRefStruct", TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed, module.ImportReference(typeof(ValueType)));
+        refStructDef.CustomAttributes.Add(new CustomAttribute(byRefLikeCtorDef));
+        module.Types.Add(refStructDef);
+
+        Assert.True(refStructDef.IsByRefLike());
+        Assert.False(typeDef.IsByRefLike());
     }
 }
