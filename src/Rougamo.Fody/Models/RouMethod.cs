@@ -117,6 +117,10 @@ namespace Rougamo.Fody
             }
         }
 
+        public bool IsRuntimeAsync => MethodDef.IsRuntimeAsync();
+
+        public bool IsStandardAsyncTaskOrValueTask => MethodDef.ReturnType.IsStandardTaskOrValueTask();
+
         public bool IsAsyncTaskOrValueTask
         {
             get

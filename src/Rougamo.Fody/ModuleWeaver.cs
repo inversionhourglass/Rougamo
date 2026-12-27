@@ -34,7 +34,17 @@ namespace Rougamo.Fody
         internal MethodReference _mIAsyncStateMachineMoveNextRef;
         internal MethodReference _mIAsyncStateMachineSetStateMachineRef;
         internal MethodReference _mExceptionDispatchInfoThrowRef;
+        internal MethodReference? _mAsyncHelpersAwaitTaskRef;
+        internal MethodReference? _mAsyncHelpersAwaitGenericTaskRef;
+        internal MethodReference? _mAsyncHelpersAwaitValueTaskRef;
+        internal MethodReference? _mAsyncHelpersAwaitGenericValueTaskRef;
         internal Dictionary<string, MethodReference> _stateMachineCtorRefs;
+
+        internal bool HasRuntimeAsyncSupport =>
+            _mAsyncHelpersAwaitTaskRef != null &&
+            _mAsyncHelpersAwaitGenericTaskRef != null &&
+            _mAsyncHelpersAwaitValueTaskRef != null &&
+            _mAsyncHelpersAwaitGenericValueTaskRef != null;
 
         private List<RouType> _rouTypes;
         private Config? _configuration;

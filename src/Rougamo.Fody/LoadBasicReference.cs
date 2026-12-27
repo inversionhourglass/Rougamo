@@ -40,6 +40,26 @@ namespace Rougamo.Fody
             _ctorAsyncStateMachineAttributeRef = typeAsyncStateMachineAttributeRef.GetMethod(false, x => x.IsConstructor && !x.IsStatic && x.Parameters.Single().ParameterType.Is(Constants.TYPE_Type))!.ImportInto(this);
             if (typeStackTraceHiddenAttributeDef != null) _ctorStackTraceHiddenAttributeRef = typeStackTraceHiddenAttributeDef.GetCtor(0).ImportInto(this);
 
+            _mAsyncHelpersAwaitTaskRef = null;
+            _mAsyncHelpersAwaitGenericTaskRef = null;
+            _mAsyncHelpersAwaitValueTaskRef = null;
+            _mAsyncHelpersAwaitGenericValueTaskRef = null;
+            if (TryFindTypeDefinition(Constants.TYPE_AsyncHelpers, out var typeAsyncHelpersDef))
+            {
+                _mAsyncHelpersAwaitTaskRef = typeAsyncHelpersDef.GetMethod(false, x =>
+                    x.IsStatic && x.Name == Constants.METHOD_Await && !x.HasGenericParameters &&
+                    x.Parameters.Count == 1 && x.Parameters[0].ParameterType.IsTask())?.ImportInto(ModuleDefinition);
+                _mAsyncHelpersAwaitGenericTaskRef = typeAsyncHelpersDef.GetMethod(false, x =>
+                    x.IsStatic && x.Name == Constants.METHOD_Await && x.GenericParameters.Count == 1 &&
+                    x.Parameters.Count == 1 && x.Parameters[0].ParameterType.IsGenericTask())?.ImportInto(ModuleDefinition);
+                _mAsyncHelpersAwaitValueTaskRef = typeAsyncHelpersDef.GetMethod(false, x =>
+                    x.IsStatic && x.Name == Constants.METHOD_Await && !x.HasGenericParameters &&
+                    x.Parameters.Count == 1 && x.Parameters[0].ParameterType.IsValueTask())?.ImportInto(ModuleDefinition);
+                _mAsyncHelpersAwaitGenericValueTaskRef = typeAsyncHelpersDef.GetMethod(false, x =>
+                    x.IsStatic && x.Name == Constants.METHOD_Await && x.GenericParameters.Count == 1 &&
+                    x.Parameters.Count == 1 && x.Parameters[0].ParameterType.IsGenericValueTask())?.ImportInto(ModuleDefinition);
+            }
+
             _mPoolGetRef = this.Import(_tPoolRef.GetMethod(Constants.METHOD_Get, false));
             _mPoolReturnRef = this.Import(_tPoolRef.GetMethod(Constants.METHOD_Return, false));
             _mExceptionDispatchInfoCaptureRef = typeExceptionDispatchInfoDef.GetStaticMethod(Constants.METHOD_Capture, false).ImportInto(this);

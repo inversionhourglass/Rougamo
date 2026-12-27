@@ -39,6 +39,7 @@ namespace Rougamo.Fody
             else
             {
                 actualMethodDef = rouMethod.MethodDef.Clone(methodName);
+                actualMethodDef.ImplAttributes &= ~MethodImplAttributes.Synchronized;
                 rouMethod.MethodDef.DeclaringType.Methods.Add(actualMethodDef);
                 actualMethodDef.CustomAttributes.Clear();
 

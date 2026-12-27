@@ -20,6 +20,7 @@ namespace Rougamo.Fody
         private void WeavingSyncMethod(RouMethod rouMethod)
         {
             var actualMethodDef = rouMethod.MethodDef.Clone($"$Rougamo_{rouMethod.MethodDef.Name}");
+            actualMethodDef.ImplAttributes &= ~MethodImplAttributes.Synchronized;
             rouMethod.MethodDef.DeclaringType.Methods.Add(actualMethodDef);
             var asyncStateMachineAttribute = SyncClearCustomAttributes(actualMethodDef);
             if (asyncStateMachineAttribute != null)

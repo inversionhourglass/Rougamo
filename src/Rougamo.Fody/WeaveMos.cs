@@ -37,7 +37,11 @@ namespace Rougamo.Fody
                         }
                         else if (rouMethod.IsAsyncTaskOrValueTask)
                         {
-                            if (HasGetAwaiter(rouMethod.MethodDef.ReturnType))
+                            if (rouMethod.IsRuntimeAsync && rouMethod.IsStandardAsyncTaskOrValueTask || CanUpgradeToRuntimeAsync(rouMethod))
+                            {
+                                WeavingRuntimeAsyncMethod(rouMethod);
+                            }
+                            else if (HasGetAwaiter(rouMethod.MethodDef.ReturnType))
                             {
                                 WeavingAsyncTaskMethod(rouMethod);
                             }
@@ -68,6 +72,22 @@ namespace Rougamo.Fody
             }
         }
 
+
+        private bool CanUpgradeToRuntimeAsync(RouMethod rouMethod)
+        {
+            if (!HasRuntimeAsyncSupport || !rouMethod.IsStandardAsyncTaskOrValueTask) return false;
+
+            var methodDef = rouMethod.MethodDef;
+            if (!methodDef.HasBody) return false;
+            if ((methodDef.ImplAttributes & MethodImplAttributes.CodeTypeMask) != MethodImplAttributes.IL) return false;
+            if (methodDef.IsInternalCall || methodDef.IsForwardRef || methodDef.IsSynchronized) return false;
+            if (methodDef.CallingConvention == MethodCallingConvention.VarArg) return false;
+            if (methodDef.CustomAttributes.Any(x => x.Is(Constants.TYPE_AsyncStateMachineAttribute))) return false;
+            if (methodDef.DeclaringType.IsByRefLike()) return false;
+            if (methodDef.Parameters.Any(p => p.ParameterType.IsByReference || p.ParameterType.IsByRefLike())) return false;
+
+            return true;
+        }
 
         private bool HasGetAwaiter(TypeReference returnType)
         {
