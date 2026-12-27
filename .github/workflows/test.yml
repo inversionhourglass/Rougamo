@@ -30,6 +30,7 @@ jobs:
             7.0.x
             8.0.x
             9.0.x
+            11.0.x
       - name: Setup Mono
         run: choco install mono -y
           
@@ -81,6 +82,7 @@ jobs:
             7.0.x
             8.0.x
             9.0.x
+            11.0.x
 
       - name: Setup Mono
         run: |
@@ -110,6 +112,9 @@ jobs:
       - name: Test in DEBUG with net9.0
         run: dotnet test --configuration Debug --no-build --framework net9.0 test/Rougamo.Fody.Tests/Rougamo.Fody.Tests.csproj
         
+      - name: Test in DEBUG with net11.0
+        run: dotnet test --configuration Debug --no-build --framework net11.0 test/Rougamo.Fody.Tests/Rougamo.Fody.Tests.csproj
+        
       - name: Test Analyzers in DEBUG with net8.0
         run: dotnet test --configuration Debug --no-build --framework net8.0 test/Rougamo.Analyzers.Tests/Rougamo.Analyzers.Tests.csproj
         
@@ -127,6 +132,9 @@ jobs:
         
       - name: Test in RELEASE with net9.0
         run: dotnet test --configuration Release --no-build --framework net9.0 test/Rougamo.Fody.Tests/Rougamo.Fody.Tests.csproj
+        
+      - name: Test in RELEASE with net11.0
+        run: dotnet test --configuration Release --no-build --framework net11.0 test/Rougamo.Fody.Tests/Rougamo.Fody.Tests.csproj
         
       - name: Test in RELEASE with net8.0
         run: dotnet test --configuration Release --no-build --framework net8.0 test/Rougamo.Analyzers.Tests/Rougamo.Analyzers.Tests.csproj
