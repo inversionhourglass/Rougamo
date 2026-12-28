@@ -990,6 +990,116 @@ public class IssueTest
     }
 
     [Fact]
+    public async Task RetryResetsMethodContextExecutionStateTest()
+    {
+        var instance = Assembly.GetInstance(nameof(RetryContextReset));
+        var logs = new List<string>();
+
+        // 1. 同步方法：异常重试成功后，OnSuccess / OnExit 不再残留 HasException
+        Assert.Equal(321, (int)instance.SyncRetryOnExceptionThenSucceed(logs));
+        Assert.Equal(
+        [
+            "OnEntry",
+            "Try",
+            "OnException:sync-fail-1:HasEx=True:Ret=:Replaced=False:Handled=False:Tag=kept",
+            "Try",
+            "OnSuccess:321:HasEx=False:ExNull=True:Handled=False:Replaced=False:Tag=kept",
+            "OnExit:HasEx=False:ExNull=True:Ret=321:Handled=False:Replaced=False:Tag=kept"
+        ], logs);
+        logs.Clear();
+
+        // 2. 构造函数：异常重试成功后，OnSuccess / OnExit 不再残留 HasException
+        _ = Assembly.GetInstance(nameof(RetryContextResetCtor), args: [logs]);
+        Assert.Equal(
+        [
+            "OnEntry",
+            "Try",
+            "OnException:ctor-fail-1:HasEx=True:Ret=:Replaced=False:Handled=False:Tag=kept",
+            "Try",
+            "OnSuccess::HasEx=False:ExNull=True:Handled=False:Replaced=False:Tag=kept",
+            "OnExit:HasEx=False:ExNull=True:Ret=:Handled=False:Replaced=False:Tag=kept"
+        ], logs);
+        logs.Clear();
+
+        // 3. 异步方法（异步切面）：net9.0 走 WeavingAsync，net11.0 走 WeavingRuntimeAsync
+        Assert.Equal(321, await (Task<int>)instance.AsyncRetryOnExceptionThenSucceed(logs));
+        Assert.Equal(
+        [
+            "OnEntryAsync",
+            "Try",
+            "OnExceptionAsync:async-fail-1:HasEx=True:Ret=:Replaced=False:Handled=False:Tag=kept",
+            "Try",
+            "OnSuccessAsync:321:HasEx=False:ExNull=True:Handled=False:Replaced=False:Tag=kept",
+            "OnExitAsync:HasEx=False:ExNull=True:Ret=321:Handled=False:Replaced=False:Tag=kept"
+        ], logs);
+        logs.Clear();
+
+        // 4. 异步方法（全同步切面快路径）：覆盖 WeavingAsync & WeavingRuntimeAsync 同步快路径
+        Assert.Equal(321, await (Task<int>)instance.AsyncSyncHooksRetryOnExceptionThenSucceed(logs));
+        Assert.Equal(
+        [
+            "OnEntry",
+            "Try",
+            "OnException:async-sync-hook-fail-1:HasEx=True:Ret=:Replaced=False:Handled=False:Tag=kept",
+            "Try",
+            "OnSuccess:321:HasEx=False:ExNull=True:Handled=False:Replaced=False:Tag=kept",
+            "OnExit:HasEx=False:ExNull=True:Ret=321:Handled=False:Replaced=False:Tag=kept"
+        ], logs);
+        logs.Clear();
+
+        // 5. OnSuccess 触发重试后下一轮抛错：ReturnValue 不应残留上一轮返回值
+        var syncEx = Assert.Throws<InvalidOperationException>(() => instance.SyncRetryOnSuccessThenThrow(logs));
+        Assert.Equal("sync-fail-2", syncEx.Message);
+        Assert.Equal(
+        [
+            "Try",
+            "OnSuccess:100:HasEx=False",
+            "Try",
+            "OnException:sync-fail-2:RetNull=True:Replaced=False:ModNull=True",
+            "OnExit:HasEx=True:RetNull=True:Replaced=False"
+        ], logs);
+        logs.Clear();
+
+        var asyncEx = await Assert.ThrowsAsync<InvalidOperationException>(() => (Task<int>)instance.AsyncRetryOnSuccessThenThrow(logs));
+        Assert.Equal("async-fail-2", asyncEx.Message);
+        Assert.Equal(
+        [
+            "Try",
+            "OnSuccessAsync:100:HasEx=False",
+            "Try",
+            "OnExceptionAsync:async-fail-2:RetNull=True:Replaced=False:ModNull=True",
+            "OnExitAsync:HasEx=True:RetNull=True:Replaced=False"
+        ], logs);
+        logs.Clear();
+
+        // 6. 多切面：Mo1 先 HandledException，Mo2 再置 RetryCount=1 触发重试；第二轮抛错不应被残留的 ExceptionHandled 误吞
+        var multiSyncEx = Assert.Throws<InvalidOperationException>(() => instance.SyncMultiAspectHandledThenRetryThrow(logs));
+        Assert.Equal("sync-multi-2", multiSyncEx.Message);
+        Assert.Equal(
+        [
+            "Try",
+            "Mo1:Handled",
+            "Mo2:Retry",
+            "Try",
+            "Mo1:SecondEx:Handled=False:HandlerNull=True:RetNull=True:Replaced=False:ModNull=True",
+            "Mo2:SecondEx:Handled=False:RetNull=True"
+        ], logs);
+        logs.Clear();
+
+        var multiAsyncEx = await Assert.ThrowsAsync<InvalidOperationException>(() => (Task<int>)instance.AsyncMultiAspectHandledThenRetryThrow(logs));
+        Assert.Equal("async-multi-2", multiAsyncEx.Message);
+        Assert.Equal(
+        [
+            "Try",
+            "Mo1:HandledAsync",
+            "Mo2:RetryAsync",
+            "Try",
+            "Mo1:SecondExAsync:Handled=False:HandlerNull=True:RetNull=True:Replaced=False:ModNull=True",
+            "Mo2:SecondExAsync:Handled=False:RetNull=True"
+        ], logs);
+    }
+
+    [Fact]
     public async Task StateMachineDeclaringThisAndStructWithoutThisTest()
     {
         var self = Assembly.GetInstance(nameof(StateMachineThisNode));
