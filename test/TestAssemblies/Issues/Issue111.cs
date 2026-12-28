@@ -81,6 +81,13 @@ public class Issue111
     }
 
     [_111_Meta]
+    public async GenericOverloadGetAwaiterTask GenericOverloadGetAwaiterAsync(List<string> logs)
+    {
+        await Task.Yield();
+        logs.Add("Body");
+    }
+
+    [_111_Meta]
     public async DerivedAwaitableTask DerivedAwaitableAsync(List<string> logs)
     {
         await Task.Yield();
@@ -405,6 +412,67 @@ public class Issue111
         public static OverloadedGetAwaiterBuilder Create() => new() { _inner = AsyncTaskMethodBuilder.Create() };
 
         public OverloadedGetAwaiterTask Task => new(_inner.Task);
+
+        public void Start<TStateMachine>(ref TStateMachine stateMachine) where TStateMachine : IAsyncStateMachine => _inner.Start(ref stateMachine);
+
+        public void SetStateMachine(IAsyncStateMachine stateMachine) => _inner.SetStateMachine(stateMachine);
+
+        public void SetResult() => _inner.SetResult();
+
+        public void SetException(Exception exception) => _inner.SetException(exception);
+
+        public void AwaitOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
+            where TAwaiter : INotifyCompletion
+            where TStateMachine : IAsyncStateMachine => _inner.AwaitOnCompleted(ref awaiter, ref stateMachine);
+
+        public void AwaitUnsafeOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
+            where TAwaiter : ICriticalNotifyCompletion
+            where TStateMachine : IAsyncStateMachine => _inner.AwaitUnsafeOnCompleted(ref awaiter, ref stateMachine);
+    }
+
+    // 5b. Generic overloaded GetAwaiter() + GetAwaiter<T>() and GetResult() + GetResult<T>()
+    [AsyncMethodBuilder(typeof(GenericOverloadGetAwaiterBuilder))]
+    public readonly struct GenericOverloadGetAwaiterTask
+    {
+        private readonly Task _inner;
+
+        public GenericOverloadGetAwaiterTask(Task inner) => _inner = inner;
+
+        public Task AsTask() => _inner;
+
+        public Awaiter GetAwaiter() => new(_inner.GetAwaiter());
+
+        public Awaiter GetAwaiter<T>() => new(_inner.GetAwaiter());
+
+        public readonly struct Awaiter : ICriticalNotifyCompletion
+        {
+            private readonly TaskAwaiter _inner;
+
+            public Awaiter(TaskAwaiter inner) => _inner = inner;
+
+            public bool IsCompleted => _inner.IsCompleted;
+
+            public void GetResult() => _inner.GetResult();
+
+            public T GetResult<T>()
+            {
+                _inner.GetResult();
+                return default;
+            }
+
+            public void OnCompleted(Action continuation) => _inner.OnCompleted(continuation);
+
+            public void UnsafeOnCompleted(Action continuation) => _inner.UnsafeOnCompleted(continuation);
+        }
+    }
+
+    public struct GenericOverloadGetAwaiterBuilder
+    {
+        private AsyncTaskMethodBuilder _inner;
+
+        public static GenericOverloadGetAwaiterBuilder Create() => new() { _inner = AsyncTaskMethodBuilder.Create() };
+
+        public GenericOverloadGetAwaiterTask Task => new(_inner.Task);
 
         public void Start<TStateMachine>(ref TStateMachine stateMachine) where TStateMachine : IAsyncStateMachine => _inner.Start(ref stateMachine);
 

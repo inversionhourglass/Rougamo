@@ -477,8 +477,12 @@ public class IssueTest
         Assert.Equal(["OnEntry:False:Void", "Body", "OnSuccess:", "OnExit"], logs);
         logs.Clear();
 
-        // 5. Overloaded GetAwaiter() + GetAwaiter(bool)
+        // 5. Overloaded GetAwaiter() + GetAwaiter(bool) and generic overload GetAwaiter<T>() / GetResult<T>()
         await (Task)instance.OverloadedGetAwaiterAsync(logs).AsTask();
+        Assert.Equal(["OnEntry:False:Void", "Body", "OnSuccess:", "OnExit"], logs);
+        logs.Clear();
+
+        await (Task)instance.GenericOverloadGetAwaiterAsync(logs).AsTask();
         Assert.Equal(["OnEntry:False:Void", "Body", "OnSuccess:", "OnExit"], logs);
         logs.Clear();
 

@@ -1,10 +1,10 @@
 using System;
 using System.Collections;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
 namespace Rougamo.Context
@@ -15,7 +15,8 @@ namespace Rougamo.Context
     public class MethodContext : IResettable
     {
         private const string AsyncMethodBuilderAttributeFullName = "System.Runtime.CompilerServices.AsyncMethodBuilderAttribute";
-        private static readonly ConcurrentDictionary<Type, Type> _CustomTaskReturnTypes = new();
+        private static readonly ConditionalWeakTable<Type, Type> _CustomTaskReturnTypes = new();
+        private static readonly ConditionalWeakTable<Type, Type>.CreateValueCallback _ResolveAwaiterResultTypeCallback = ResolveAwaiterResultType;
 
         private Type? _taskReturnType;
         private IDictionary? _datas;
@@ -121,7 +122,7 @@ namespace Rougamo.Context
         {
             if (HasAsyncMethodBuilderAttribute(returnType))
             {
-                return _CustomTaskReturnTypes.GetOrAdd(returnType, ResolveAwaiterResultType);
+                return _CustomTaskReturnTypes.GetValue(returnType, _ResolveAwaiterResultTypeCallback);
             }
             if (HasAsyncMethodBuilderAttribute(methodInfo))
             {
@@ -153,11 +154,11 @@ namespace Rougamo.Context
         {
             try
             {
-                var getAwaiter = taskType.GetMethod("GetAwaiter", BindingFlags.Instance | BindingFlags.Public, null, Type.EmptyTypes, null);
-                if (getAwaiter == null || getAwaiter.IsGenericMethod) return taskType;
+                var getAwaiter = FindParameterlessPublicInstanceMethod(taskType, "GetAwaiter");
+                if (getAwaiter == null) return taskType;
 
-                var getResult = getAwaiter.ReturnType.GetMethod("GetResult", BindingFlags.Instance | BindingFlags.Public, null, Type.EmptyTypes, null);
-                if (getResult == null || getResult.IsGenericMethod) return taskType;
+                var getResult = FindParameterlessPublicInstanceMethod(getAwaiter.ReturnType, "GetResult");
+                if (getResult == null) return taskType;
 
                 return getResult.ReturnType;
             }
@@ -165,6 +166,45 @@ namespace Rougamo.Context
             {
                 return taskType;
             }
+        }
+
+        private static MethodInfo? FindParameterlessPublicInstanceMethod(Type type, string methodName)
+        {
+            if (type.IsInterface)
+            {
+                var direct = FindDeclaredParameterlessPublicInstanceMethod(type, methodName);
+                if (direct != null) return direct;
+
+                foreach (var itf in type.GetInterfaces())
+                {
+                    var found = FindDeclaredParameterlessPublicInstanceMethod(itf, methodName);
+                    if (found != null) return found;
+                }
+                return null;
+            }
+
+            var current = type;
+            while (current != null && current != typeof(object))
+            {
+                var found = FindDeclaredParameterlessPublicInstanceMethod(current, methodName);
+                if (found != null) return found;
+
+                current = current.BaseType;
+            }
+
+            return null;
+        }
+
+        private static MethodInfo? FindDeclaredParameterlessPublicInstanceMethod(Type type, string methodName)
+        {
+            foreach (var method in type.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly))
+            {
+                if (method.Name == methodName && !method.IsGenericMethod && method.GetParameters().Length == 0)
+                {
+                    return method;
+                }
+            }
+            return null;
         }
 
         /// <summary>

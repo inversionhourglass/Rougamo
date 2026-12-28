@@ -1,10 +1,14 @@
 using Fody;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using Rougamo.Context;
 using System;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
+#if NETCOREAPP3_0_OR_GREATER
+using System.Runtime.Loader;
+#endif
 using System.Threading.Tasks;
 using Xunit;
 
@@ -150,6 +154,103 @@ public class CustomAsyncBuilderValidationTests
             Cleanup(outputDir, assemblyNameStr, assemblyPath);
         }
     }
+
+#if NETCOREAPP3_0_OR_GREATER
+    [Fact]
+    public void CustomTaskReturnTypeCache_DoesNotPreventCollectibleAssemblyUnload()
+    {
+        var outputDir = Path.GetDirectoryName(typeof(CustomAsyncBuilderValidationTests).Assembly.Location)!;
+        var assemblyNameStr = $"SyntheticPluginTask_{Guid.NewGuid():N}";
+        var assemblyPath = Path.Combine(outputDir, $"{assemblyNameStr}.dll");
+        try
+        {
+            var assemblyName = new AssemblyNameDefinition(assemblyNameStr, new Version(1, 0, 0, 0));
+            using (var assembly = AssemblyDefinition.CreateAssembly(assemblyName, assemblyNameStr, ModuleKind.Dll))
+            {
+                var module = assembly.MainModule;
+                var builderType = CreateSimpleBuilder(module, "PluginTaskBuilder", out var builderRef);
+                var taskType = CreateTaskType(module, "PluginTask", builderRef, 0);
+                var awaiterType = CreateAwaiterType(module, "PluginTaskAwaiter", implementNotify: true, addIsCompleted: true, addGetResult: true);
+                AddGetAwaiter(taskType, awaiterType);
+                AddBuilderTaskProperty(builderType, taskType);
+
+                var noAwaiterBuilder = CreateSimpleBuilder(module, "PluginNoAwaiterBuilder", out var noAwaiterBuilderRef);
+                var noAwaiterTask = CreateTaskType(module, "PluginNoAwaiterTask", noAwaiterBuilderRef, 0);
+                AddBuilderTaskProperty(noAwaiterBuilder, noAwaiterTask);
+
+                var sampleType = new TypeDefinition("Synthetic", "PluginEntry", TypeAttributes.Public | TypeAttributes.Class, module.TypeSystem.Object);
+                module.Types.Add(sampleType);
+
+                var m1 = new MethodDefinition("RunAsync", MethodAttributes.Public | MethodAttributes.Static, taskType);
+                var v1 = new VariableDefinition(taskType);
+                m1.Body.Variables.Add(v1);
+                m1.Body.InitLocals = true;
+                m1.Body.Instructions.Add(Instruction.Create(OpCodes.Ldloca_S, v1));
+                m1.Body.Instructions.Add(Instruction.Create(OpCodes.Initobj, taskType));
+                m1.Body.Instructions.Add(Instruction.Create(OpCodes.Ldloc_0));
+                m1.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
+                sampleType.Methods.Add(m1);
+
+                var m2 = new MethodDefinition("FireAndForgetAsync", MethodAttributes.Public | MethodAttributes.Static, noAwaiterTask);
+                var v2 = new VariableDefinition(noAwaiterTask);
+                m2.Body.Variables.Add(v2);
+                m2.Body.InitLocals = true;
+                m2.Body.Instructions.Add(Instruction.Create(OpCodes.Ldloca_S, v2));
+                m2.Body.Instructions.Add(Instruction.Create(OpCodes.Initobj, noAwaiterTask));
+                m2.Body.Instructions.Add(Instruction.Create(OpCodes.Ldloc_0));
+                m2.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
+                sampleType.Methods.Add(m2);
+
+                assembly.Write(assemblyPath);
+            }
+
+            var alcRef = LoadResolveAndUnloadPlugin(assemblyPath);
+
+            for (var i = 0; i < 10 && alcRef.IsAlive; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+            }
+
+            Assert.False(alcRef.IsAlive);
+        }
+        finally
+        {
+            Cleanup(outputDir, assemblyNameStr, assemblyPath);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference LoadResolveAndUnloadPlugin(string assemblyPath)
+    {
+        var alc = new AssemblyLoadContext($"PluginAlc_{Guid.NewGuid():N}", isCollectible: true);
+        var weakRef = new WeakReference(alc, trackResurrection: true);
+
+        using (var fs = File.OpenRead(assemblyPath))
+        {
+            var asm = alc.LoadFromStream(fs);
+            var entryType = asm.GetType("Synthetic.PluginEntry", true)!;
+
+            var ctx = new MethodContext
+            {
+                Method = entryType.GetMethod("RunAsync")!
+            };
+            Assert.Equal(typeof(void), ctx.TaskReturnType);
+            Assert.False(ctx.HasReturnValue);
+            ctx.TryReset();
+
+            // Key == Value (self-referencing ephemeron entry) must also unload cleanly
+            ctx.Method = entryType.GetMethod("FireAndForgetAsync")!;
+            Assert.Equal("PluginNoAwaiterTask", ctx.TaskReturnType?.Name);
+            Assert.True(ctx.HasReturnValue);
+            ctx.TryReset();
+        }
+
+        alc.Unload();
+        return weakRef;
+    }
+#endif
 
     private static FodyWeavingException AssertWeaveThrows(Func<ModuleDefinition, TypeReference> buildReturnType)
     {
