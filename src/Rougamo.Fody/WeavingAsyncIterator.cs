@@ -116,6 +116,11 @@ namespace Rougamo.Fody
                         // .default:
                         {
                             instructions.Add(context.AnchorSwitchDefault);
+                            if (fInnerException != null)
+                            {
+                                // ._innerException = null;
+                                instructions.Add(fInnerException.AssignDefault());
+                            }
                             // ._state = -1;
                             // ._items = new List<T>();
                             instructions.Add(IteratorInitItems(rouMethod, tStateMachine));
@@ -266,6 +271,14 @@ namespace Rougamo.Fody
                             .. ((FieldSimulation)pooledItem).AssignDefault()
                         ]));
                     }
+
+                    if (fInnerException != null)
+                    {
+                        // ._innerException = null;
+                        instructions.Add(fInnerException.AssignDefault());
+                    }
+                    // ._iterator = null;
+                    instructions.Add(tStateMachine.F_Iterator.AssignDefault());
 
                     instructions.Add(poolingEnd);
                     instructions.Add(Create(OpCodes.Endfinally));
