@@ -336,6 +336,94 @@ public class IssueTest
     }
 
     [Fact]
+    public async Task Issue110EdgeCasesTest()
+    {
+        var instance = Assembly.GetInstance(nameof(Issue110));
+        var logs = new List<string>();
+
+        // 1. Dispose before MoveNext should not throw NullReferenceException
+        var unstartedNonGeneric = (IDisposable)instance.Enumerator(logs);
+        unstartedNonGeneric.Dispose();
+        var unstartedGeneric = (IEnumerator<int>)instance.GenericEnumerator(logs);
+        unstartedGeneric.Dispose();
+        var unstartedAsync = (IAsyncEnumerator<int>)instance.EnumeratorAsync(logs);
+        await unstartedAsync.DisposeAsync();
+        Assert.Empty(logs);
+
+        // 2. OnEntry throwing inside iterator MoveNext should propagate original exception, not NRE from Dispose
+        var entryThrowNonGeneric = (IEnumerator)instance.EnumeratorEntryThrow();
+        var ex1 = Assert.Throws<InvalidOperationException>(() => entryThrowNonGeneric.MoveNext());
+        Assert.Equal("entry-boom", ex1.Message);
+
+        var entryThrowGeneric = (IEnumerator<int>)instance.GenericEnumeratorEntryThrow();
+        var ex2 = Assert.Throws<InvalidOperationException>(() => entryThrowGeneric.MoveNext());
+        Assert.Equal("entry-boom", ex2.Message);
+
+        // 3. Iterator / AsyncIterator with parameter named "current"
+        var values = new List<int>();
+        var curEnum = (IEnumerator)instance.EnumeratorWithCurrentParam(logs, 10);
+        while (curEnum.MoveNext()) values.Add((int)curEnum.Current!);
+        Assert.Equal([10, 11], values);
+        Assert.Equal(["EnumeratorWithCurrentParam OnEntry", "EnumeratorWithCurrentParam OnSuccess", "EnumeratorWithCurrentParam OnExit"], logs);
+        logs.Clear();
+        values.Clear();
+
+        foreach (var v in (IEnumerable<int>)instance.EnumerableWithCurrentParam(logs, 20)) values.Add(v);
+        Assert.Equal([20, 21], values);
+        Assert.Equal(["EnumerableWithCurrentParam OnEntry", "EnumerableWithCurrentParam OnSuccess", "EnumerableWithCurrentParam OnExit"], logs);
+        logs.Clear();
+        values.Clear();
+
+        var curAsyncEnum = (IAsyncEnumerator<int>)instance.AsyncEnumeratorWithCurrentParam(logs, 30);
+        while (await curAsyncEnum.MoveNextAsync()) values.Add(curAsyncEnum.Current);
+        Assert.Equal([30, 31], values);
+        Assert.Equal(["AsyncEnumeratorWithCurrentParam OnEntry", "AsyncEnumeratorWithCurrentParam OnSuccess", "AsyncEnumeratorWithCurrentParam OnExit"], logs);
+        logs.Clear();
+        values.Clear();
+
+        await foreach (var v in (IAsyncEnumerable<int>)instance.AsyncEnumerableWithCurrentParam(logs, 40)) values.Add(v);
+        Assert.Equal([40, 41], values);
+        Assert.Equal(["AsyncEnumerableWithCurrentParam OnEntry", "AsyncEnumerableWithCurrentParam OnSuccess", "AsyncEnumerableWithCurrentParam OnExit"], logs);
+        logs.Clear();
+        values.Clear();
+
+        // 4. Async iterator RecordingIteratorReturns (enabled by default in DEBUG)
+#if DEBUG
+        var captured = new List<object>();
+        var recAsyncEnum = (IAsyncEnumerator<int>)instance.AsyncEnumeratorRecordReturn(captured);
+        while (await recAsyncEnum.MoveNextAsync()) ;
+        Assert.Single(captured);
+        Assert.Equal([1, 2, 3], (int[])captured[0]);
+        captured.Clear();
+
+        await foreach (var _ in (IAsyncEnumerable<int>)instance.AsyncEnumerableRecordReturn(captured)) ;
+        Assert.Single(captured);
+        Assert.Equal([1, 2, 3], (int[])captured[0]);
+#endif
+
+        // 5. Async iterator early break / DisposeAsync runs inner finally and returns pooled Mo
+        var pooledInstances = new List<object>();
+        await foreach (var v in (IAsyncEnumerable<int>)instance.AsyncEnumerableEarlyDispose(pooledInstances, logs))
+        {
+            values.Add(v);
+            break;
+        }
+        Assert.Equal([1], values);
+        Assert.Equal(["Yield1", "Finally"], logs);
+        logs.Clear();
+        values.Clear();
+
+        // Second call reuses the pooled Mo instance returned during early dispose
+        var earlyEnumerator = (IAsyncEnumerator<int>)instance.AsyncEnumeratorEarlyDispose(pooledInstances, logs);
+        Assert.True(await earlyEnumerator.MoveNextAsync());
+        Assert.Equal(1, earlyEnumerator.Current);
+        await earlyEnumerator.DisposeAsync();
+        Assert.Equal(["Yield1", "Finally"], logs);
+        Assert.Equal(2, pooledInstances.Count);
+        Assert.Same(pooledInstances[0], pooledInstances[1]);
+    }
+
+    [Fact]
     public void Issue111Test()
     {
         var instance = Assembly.GetInstance(nameof(Issue111));

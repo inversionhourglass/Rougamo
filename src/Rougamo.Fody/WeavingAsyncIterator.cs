@@ -80,6 +80,7 @@ namespace Rougamo.Fody
 
             Instruction? outerTryStart = null, outerCatchStart = null, outerCatchEnd = null, innerTryStart = null, innerCatchStart = null, innerCatchEnd = Create(OpCodes.Nop);
             Instruction? poolTryStart = null, poolFinallyStart = Create(OpCodes.Nop), poolFinallyEnd = Create(OpCodes.Nop), poolingEnd = Create(OpCodes.Nop);
+            var anchorDisposeEarly = Create(OpCodes.Nop);
             var switches = Create(OpCodes.Switch, []);
 
             var pooledItems = new List<IParameterSimulation> { tStateMachine.F_MethodContext };
@@ -88,12 +89,13 @@ namespace Rougamo.Fody
             instructions.Add(vState.Assign(tStateMachine.F_State));
             // .try
             {
-                // .if (_disposed) goto END;
-                outerTryStart = instructions.AddGetFirst(tStateMachine.F_Disposed.If(anchor => [Create(OpCodes.Leave, context.AnchorEnd)]));
                 // .try
                 {
+                    // .if (state < 0 && _disposed) goto DISPOSE_EARLY;
+                    outerTryStart = instructions.AddGetFirst(vState.Lt(0).If(_ => tStateMachine.F_Disposed.If(_ => [Create(OpCodes.Br, anchorDisposeEarly)])));
+                    poolTryStart = outerTryStart;
                     // .switch (state + 4)
-                    poolTryStart = instructions.AddGetFirst(vState.Load());
+                    instructions.Add(vState.Load());
                     instructions.Add(Create(OpCodes.Ldc_I4_4));
                     instructions.Add(Create(OpCodes.Add));
                     instructions.Add(switches);
@@ -208,6 +210,8 @@ namespace Rougamo.Fody
                                 // goto YIELD;
                                 Create(OpCodes.Leave, context.AnchorYield)
                             ]));
+                            // ._context.ReturnValue = _items.ToArray();
+                            instructions.Add(IteratorSaveReturnValue(rouMethod, tStateMachine));
                             // ._mo.OnSuccessAsync(_context).GetAwaiter(); ...
                             instructions.Add(AsyncMosOn(rouMethod, tStateMachine, vMoValueTask, vMoAwaiter, vState, context, Feature.OnSuccess, ForceSync.OnSuccess, fMo => fMo.Value.M_OnSuccess, fMo => fMo.Value.M_OnSuccessAsync));
                             // .ON_EXIT
@@ -233,6 +237,10 @@ namespace Rougamo.Fody
                                 instructions.Add(Create(OpCodes.Br, context.AnchorOnExitAsync));
                             }
                         }
+                        // .DISPOSE_EARLY:
+                        instructions.Add(anchorDisposeEarly);
+                        instructions.Add(AiteratorEarlyDisposeAsync(rouMethod, tStateMachine, vMoAwaiter, vState, context));
+                        instructions.Add(Create(OpCodes.Leave, context.AnchorEnd));
                     }
                 }
                 // .finally
@@ -334,6 +342,22 @@ namespace Rougamo.Fody
             return vHasNext.IfNot(_ => body);
         }
 
+        private IList<Instruction> AiteratorEarlyDisposeAsync(RouMethod rouMethod, TsAsyncIteratorStateMachine tStateMachine, VariableSimulation<TsAwaiter> vMoAwaiter, VariableSimulation vState, IAsyncContext context)
+        {
+            var vDisposeTask = tStateMachine.M_MoveNext.CreateVariable<TsAwaitable>(tStateMachine.F_Iterator.Value.M_DisposeAsync.Result);
+            context.AwaitFirst = true;
+
+            return tStateMachine.F_Iterator.IsNull().IfNot(_ => [
+                // .var awaiter = _iterator.DisposeAsync().GetAwaiter();
+                .. vDisposeTask.Assign(_ => tStateMachine.F_Iterator.Value.M_DisposeAsync.Call(tStateMachine.M_MoveNext)),
+                .. vMoAwaiter.Assign(_ => vDisposeTask.Value.M_GetAwaiter.Call(tStateMachine.M_MoveNext)),
+                // .if (!awaiter.IsCompleted) { ... }
+                .. AsyncIsAwaiterCompleted(tStateMachine, tStateMachine.F_MoAwaiter, vMoAwaiter, vState, context),
+                Create(OpCodes.Br, context.GetNextStateReadyAnchor()),
+                .. AsyncAwaitMoAwaiterIfNeed(rouMethod, tStateMachine, vMoAwaiter, vState, context)
+            ]);
+        }
+
         private AiteratorFields AiteratorResolveFields(RouMethod rouMethod, TypeDefinition stateMachineTypeDef, bool isEnumerator)
         {
             // 当原方法返回值为 IAsyncEnumerator<T> 时，状态机类型不会生成 GetEnumerator 方法
@@ -347,7 +371,7 @@ namespace Rougamo.Fody
             }
             var methodContext = new FieldDefinition(Constants.FIELD_RougamoContext, FieldAttributes.Public, _tMethodContextRef);
             var state = stateMachineTypeDef.Fields.Single(x => x.Name == Constants.FIELD_State);
-            var current = stateMachineTypeDef.Fields.Single(x => x.Name.EndsWith(Constants.FIELD_Current_Suffix));
+            var current = ResolveIteratorCurrentField(stateMachineTypeDef);
             var initialThreadId = stateMachineTypeDef.Fields.SingleOrDefault(x => x.Name == Constants.FIELD_InitialThreadId);
             var disposed = stateMachineTypeDef.Fields.Single(x => x.Name == Constants.FIELD_Disposed);
             var builder = stateMachineTypeDef.Fields.Single(x => x.Name == Constants.FIELD_Builder);
@@ -356,7 +380,7 @@ namespace Rougamo.Fody
             FieldDefinition? recordedReturn = null;
             var transitParameters = StateMachineParameterFields(rouMethod);
             var parameters = isEnumerator ? transitParameters : IteratorGetPrivateParameterFields(getEnumeratorMethodDef!, transitParameters);
-            if (Configuration.RecordingIteratorReturns && (rouMethod.MethodContextOmits & Omit.ReturnValue) == 0)
+            if (Configuration.RecordingIteratorReturns && rouMethod.Features.HasIntersection(Feature.OnSuccess | Feature.OnExit) && (rouMethod.MethodContextOmits & Omit.ReturnValue) == 0)
             {
                 var listReturnsRef = new GenericInstanceType(_tListRef);
                 listReturnsRef.GenericArguments.Add(current.FieldType);
@@ -370,7 +394,7 @@ namespace Rougamo.Fody
             if (isEnumerator)
             {
                 enumeratorTypeRef = rouMethod.MethodDef.ReturnType;
-                enumeratorTypeRef = enumeratorTypeRef = stateMachineTypeDef.Import(enumeratorTypeRef);
+                enumeratorTypeRef = stateMachineTypeDef.Import(enumeratorTypeRef);
                 inferenceTypeRef = enumeratorTypeRef;
             }
             else

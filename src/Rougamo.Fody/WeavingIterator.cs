@@ -200,13 +200,13 @@ namespace Rougamo.Fody
                 ]));
             }
 
-            // .((IDisposable)_iterator).Dispose();
+            // .if (_iterator != null) ((IDisposable)_iterator).Dispose();
             var tDisposable = new TsDisposable(_tIDisposableRef, new EmptyHost(this), this);
-            instructions.Add([
+            instructions.Add(tStateMachine.F_Iterator.IsNull().IfNot(_ => [
                 .. tStateMachine.F_Iterator.Load(),
                 .. tStateMachine.F_Iterator.Cast(tDisposable),
                 .. tDisposable.M_Dispose.Call(mDispose)
-            ]);
+            ]));
 
             // .return
             instructions.Add(Create(OpCodes.Ret));
@@ -231,12 +231,25 @@ namespace Rougamo.Fody
             return tStateMachine.F_Items.Value.M_Add.Call(tStateMachine.M_MoveNext, tStateMachine.F_Current);
         }
 
-        private IList<Instruction> IteratorSaveReturnValue(RouMethod rouMethod, TsIteratorStateMachine tStateMachine)
+        private IList<Instruction> IteratorSaveReturnValue(RouMethod rouMethod, IIteratorStateMachine tStateMachine)
         {
             if (tStateMachine.F_Items == null) return [];
 
             // ._context.ReturnValue = _items.ToArray();
             return tStateMachine.F_MethodContext.Value.P_ReturnValue.Assign(target => tStateMachine.F_Items.Value.M_ToArray.Call(tStateMachine.M_MoveNext));
+        }
+
+        private FieldDefinition ResolveIteratorCurrentField(TypeDefinition stateMachineTypeDef)
+        {
+            var exact = stateMachineTypeDef.Fields.SingleOrDefault(f => f.Name == "<>2__current" || f.Name == "$current");
+            if (exact != null) return exact;
+
+            var candidates = stateMachineTypeDef.Fields
+                .Where(f => !f.Name.StartsWith("<>3__") && (f.Name.EndsWith("__current") || f.Name.EndsWith("$current")))
+                .ToArray();
+            if (candidates.Length == 1) return candidates[0];
+
+            throw new FodyWeavingException($"Cannot uniquely resolve iterator current field from {stateMachineTypeDef}.");
         }
 
         private IteratorFields IteratorResolveFields(RouMethod rouMethod, TypeDefinition stateMachineTypeDef, bool isEnumerator)
@@ -252,7 +265,7 @@ namespace Rougamo.Fody
             }
             var methodContext = new FieldDefinition(Constants.FIELD_RougamoContext, FieldAttributes.Public, _tMethodContextRef);
             var state = stateMachineTypeDef.Fields.Single(x => x.Name == Constants.FIELD_State);
-            var current = stateMachineTypeDef.Fields.Single(m => m.Name.EndsWith(Constants.FIELD_Current_Suffix));
+            var current = ResolveIteratorCurrentField(stateMachineTypeDef);
             var initialThreadId = stateMachineTypeDef.Fields.SingleOrDefault(x => x.Name == Constants.FIELD_InitialThreadId);
             var declaringThis = ResolveDeclaringThisField(stateMachineTypeDef);
             FieldDefinition? recordedReturn = null;

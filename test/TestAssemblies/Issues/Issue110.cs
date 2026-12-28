@@ -88,4 +88,100 @@ public class Issue110
         await Task.Yield();
         yield return default;
     }
+
+    [_110_EntryThrow]
+    public IEnumerator EnumeratorEntryThrow()
+    {
+        yield return 1;
+    }
+
+    [_110_EntryThrow]
+    public IEnumerator<int> GenericEnumeratorEntryThrow()
+    {
+        yield return 1;
+    }
+
+    [_110_]
+    public IEnumerator EnumeratorWithCurrentParam(List<string> logs, int current)
+    {
+        yield return current;
+        yield return current + 1;
+    }
+
+    [_110_]
+    public IEnumerable<int> EnumerableWithCurrentParam(List<string> logs, int current)
+    {
+        yield return current;
+        yield return current + 1;
+    }
+
+    [_110_]
+    public async IAsyncEnumerator<int> AsyncEnumeratorWithCurrentParam(List<string> logs, int current)
+    {
+        await Task.Yield();
+        yield return current;
+        yield return current + 1;
+    }
+
+    [_110_]
+    public async IAsyncEnumerable<int> AsyncEnumerableWithCurrentParam(List<string> logs, int current)
+    {
+        await Task.Yield();
+        yield return current;
+        yield return current + 1;
+    }
+
+    [_110_RecordReturn]
+    public async IAsyncEnumerator<int> AsyncEnumeratorRecordReturn(List<object> captured)
+    {
+        await Task.Yield();
+        yield return X;
+        yield return Y;
+        yield return Z;
+    }
+
+    [_110_RecordReturn]
+    public async IAsyncEnumerable<int> AsyncEnumerableRecordReturn(List<object> captured)
+    {
+        await Task.Yield();
+        yield return X;
+        yield return Y;
+        yield return Z;
+    }
+
+    [_110_Pooled]
+    public async IAsyncEnumerable<int> AsyncEnumerableEarlyDispose(List<object> pooledInstances, List<string> logs)
+    {
+        try
+        {
+            await Task.Yield();
+            logs.Add("Yield1");
+            yield return 1;
+            logs.Add("Yield2");
+            yield return 2;
+        }
+        finally
+        {
+            await Task.Yield();
+            logs.Add("Finally");
+        }
+    }
+
+    [_110_Pooled]
+    public async IAsyncEnumerator<int> AsyncEnumeratorEarlyDispose(List<object> pooledInstances, List<string> logs)
+    {
+        try
+        {
+            await Task.Yield();
+            logs.Add("Yield1");
+            yield return 1;
+            logs.Add("Yield2");
+            yield return 2;
+        }
+        finally
+        {
+            await Task.Yield();
+            logs.Add("Finally");
+        }
+    }
 }
