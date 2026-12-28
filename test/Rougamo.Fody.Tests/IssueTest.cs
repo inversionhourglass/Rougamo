@@ -1029,4 +1029,50 @@ public class IssueTest
         Assert.Single(targets);
         Assert.Equal("hello", ((dynamic)targets[0]).Value);
     }
+
+    [Fact]
+    public async Task GenericStateMachineArrayReturnTest()
+    {
+        var instance = Assembly.GetInstance(nameof(GenericArrayReturnCases));
+        var logs = new List<string>();
+
+        var taskArr = await (Task<string[]>)instance.TaskArrayAsync<string>(logs, "a");
+        Assert.Equal(["a"], taskArr);
+        Assert.Equal(["TaskArrayAsync`1 OnEntry", "TaskArrayAsync`1 OnSuccess", "TaskArrayAsync`1 OnExit"], logs);
+        logs.Clear();
+
+        var vtArr = await (ValueTask<int[]>)instance.ValueTaskArrayAsync<int>(logs, 7);
+        Assert.Equal([7], vtArr);
+        Assert.Equal(["ValueTaskArrayAsync`1 OnEntry", "ValueTaskArrayAsync`1 OnSuccess", "ValueTaskArrayAsync`1 OnExit"], logs);
+        logs.Clear();
+
+        var enumItems = new List<string[]>();
+        var e1 = (IEnumerator<string[]>)instance.EnumeratorArray<string>(logs, "b");
+        while (e1.MoveNext()) enumItems.Add(e1.Current);
+        Assert.Single(enumItems);
+        Assert.Equal(["b"], enumItems[0]);
+        Assert.Equal(["EnumeratorArray`1 OnEntry", "EnumeratorArray`1 OnSuccess", "EnumeratorArray`1 OnExit"], logs);
+        logs.Clear();
+        enumItems.Clear();
+
+        foreach (var item in (IEnumerable<string[]>)instance.EnumerableArray<string>(logs, "c")) enumItems.Add(item);
+        Assert.Single(enumItems);
+        Assert.Equal(["c"], enumItems[0]);
+        Assert.Equal(["EnumerableArray`1 OnEntry", "EnumerableArray`1 OnSuccess", "EnumerableArray`1 OnExit"], logs);
+        logs.Clear();
+        enumItems.Clear();
+
+        var ae1 = (IAsyncEnumerator<string[]>)instance.AsyncEnumeratorArray<string>(logs, "d");
+        while (await ae1.MoveNextAsync()) enumItems.Add(ae1.Current);
+        Assert.Single(enumItems);
+        Assert.Equal(["d"], enumItems[0]);
+        Assert.Equal(["AsyncEnumeratorArray`1 OnEntry", "AsyncEnumeratorArray`1 OnSuccess", "AsyncEnumeratorArray`1 OnExit"], logs);
+        logs.Clear();
+        enumItems.Clear();
+
+        await foreach (var item in (IAsyncEnumerable<string[]>)instance.AsyncEnumerableArray<string>(logs, "e")) enumItems.Add(item);
+        Assert.Single(enumItems);
+        Assert.Equal(["e"], enumItems[0]);
+        Assert.Equal(["AsyncEnumerableArray`1 OnEntry", "AsyncEnumerableArray`1 OnSuccess", "AsyncEnumerableArray`1 OnExit"], logs);
+    }
 }
