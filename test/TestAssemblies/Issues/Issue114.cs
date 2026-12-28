@@ -158,4 +158,19 @@ public class Issue114
             logs.Add("EnumFinally");
         }
     }
+
+    [_114_AsyncLog]
+    public async IAsyncEnumerable<int> AsyncEnumerableFailThenSucceed(List<string> logs, int[] state)
+    {
+        var round = ++state[0];
+        logs.Add($"IterStart:{round}");
+        await Task.Yield();
+        yield return 1;
+        if (round == 1)
+        {
+            throw new InvalidOperationException("boom-round-1");
+        }
+        await Task.Yield();
+        yield return 2;
+    }
 }

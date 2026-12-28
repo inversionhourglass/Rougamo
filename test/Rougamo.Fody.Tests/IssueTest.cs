@@ -916,6 +916,80 @@ public class IssueTest
     }
 
     [Fact]
+    public void Issue114AsyncIteratorReenumerationClearsPreviousExceptionTest()
+    {
+        static async Task DrainAsync(IAsyncEnumerator<int> enumerator, List<int> yielded)
+        {
+            await using (enumerator)
+            {
+                while (await enumerator.MoveNextAsync())
+                {
+                    yielded.Add(enumerator.Current);
+                }
+            }
+        }
+
+        var instance = Assembly.GetInstance(nameof(Issue114));
+        var logs = new List<string>();
+        var yielded = new List<int>();
+
+        // 1. 同一 IAsyncEnumerable<T> 实例同线程连续枚举两次（验证确实复用了状态机实例），第二次不应直接重抛第一轮异常对象
+        var enumerable = (IAsyncEnumerable<int>)instance.AsyncEnumerableThrow(logs);
+        var enum1 = enumerable.GetAsyncEnumerator();
+        var ex1 = Assert.Throws<InvalidOperationException>(() => DrainAsync(enum1, yielded).GetAwaiter().GetResult());
+        Assert.Equal("boom-iter", ex1.Message);
+        Assert.Equal([1], yielded);
+        Assert.Equal(["OnEntryAsync", "IterStart", "OnExceptionAsync:boom-iter", "OnExitAsync"], logs);
+
+        logs.Clear();
+        yielded.Clear();
+
+        var enum2 = enumerable.GetAsyncEnumerator();
+        Assert.Same(enum1, enum2);
+        var ex2 = Assert.Throws<InvalidOperationException>(() => DrainAsync(enum2, yielded).GetAwaiter().GetResult());
+        Assert.Equal("boom-iter", ex2.Message);
+        Assert.NotSame(ex1, ex2);
+        Assert.Equal([1], yielded);
+        Assert.Equal(["OnEntryAsync", "IterStart", "OnExceptionAsync:boom-iter", "OnExitAsync"], logs);
+
+        // 2. 同一实例第一轮抛错、第二轮正常完成时，第二轮应完整产出所有元素并走 OnSuccessAsync
+        logs.Clear();
+        yielded.Clear();
+        var state = new int[1];
+        var failThenSucceed = (IAsyncEnumerable<int>)instance.AsyncEnumerableFailThenSucceed(logs, state);
+        var ftsEnum1 = failThenSucceed.GetAsyncEnumerator();
+        var round1Ex = Assert.Throws<InvalidOperationException>(() => DrainAsync(ftsEnum1, yielded).GetAwaiter().GetResult());
+        Assert.Equal("boom-round-1", round1Ex.Message);
+        Assert.Equal([1], yielded);
+
+        logs.Clear();
+        yielded.Clear();
+        var ftsEnum2 = failThenSucceed.GetAsyncEnumerator();
+        Assert.Same(ftsEnum1, ftsEnum2);
+        DrainAsync(ftsEnum2, yielded).GetAwaiter().GetResult();
+        Assert.Equal([1, 2], yielded);
+#if DEBUG
+        Assert.Equal(["OnEntryAsync", "IterStart:2", "OnSuccessAsync:System.Int32[]", "OnExitAsync"], logs);
+#else
+        Assert.Equal(["OnEntryAsync", "IterStart:2", "OnSuccessAsync:", "OnExitAsync"], logs);
+#endif
+
+        // 3. 同一实例带异步 finally 抛错后，第二轮仅 GetAsyncEnumerator + DisposeAsync 不应重复触发上一轮 finally
+        logs.Clear();
+        yielded.Clear();
+        var withAsyncDispose = (IAsyncEnumerable<int>)instance.AsyncEnumerableThrowWithAsyncDispose(logs);
+        var adEnum1 = withAsyncDispose.GetAsyncEnumerator();
+        Assert.Throws<InvalidOperationException>(() => DrainAsync(adEnum1, yielded).GetAwaiter().GetResult());
+        Assert.Equal(1, logs.Count(x => x == "IterFinally"));
+
+        logs.Clear();
+        var adEnum2 = withAsyncDispose.GetAsyncEnumerator();
+        Assert.Same(adEnum1, adEnum2);
+        adEnum2.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        Assert.Empty(logs);
+    }
+
+    [Fact]
     public async Task StateMachineDeclaringThisAndStructWithoutThisTest()
     {
         var self = Assembly.GetInstance(nameof(StateMachineThisNode));
