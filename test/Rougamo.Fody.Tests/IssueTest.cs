@@ -850,4 +850,123 @@ public class IssueTest
         Assert.Equal([10], yielded);
         Assert.Equal(["OnEntryAsync", "EnumStart", "EnumFinally", "OnExceptionAsync:boom-enum-dispose", "OnExitAsync"], logs);
     }
+
+    [Fact]
+    public async Task StateMachineDeclaringThisAndStructWithoutThisTest()
+    {
+        var self = Assembly.GetInstance(nameof(StateMachineThisNode));
+        self.Name = "self";
+        var other = Assembly.GetInstance(nameof(StateMachineThisNode));
+        other.Name = "other";
+        var staticType = Assembly.GetStaticInstance(nameof(StateMachineThisNode));
+        var targets = new List<object>();
+
+        // 1. Static state machine methods with declaring-type parameter must have Target == null
+        Assert.Equal("other", await (Task<string>)staticType.StaticAsync(targets, other));
+        Assert.Single(targets);
+        Assert.Null(targets[0]);
+        targets.Clear();
+
+        var se = (IEnumerator)staticType.StaticEnumerator(targets, other);
+        Assert.True(se.MoveNext());
+        Assert.Equal("other", se.Current);
+        Assert.False(se.MoveNext());
+        Assert.Single(targets);
+        Assert.Null(targets[0]);
+        targets.Clear();
+
+        var saItems = new List<string>();
+        await foreach (var item in (IAsyncEnumerable<string>)staticType.StaticAsyncEnumerable(targets, other)) saItems.Add(item);
+        Assert.Equal(["other"], saItems);
+        Assert.Single(targets);
+        Assert.Null(targets[0]);
+        targets.Clear();
+
+        // 2. Instance state machine methods without `this` and with declaring-type parameter must bind Target to `self`, not `other`
+        Assert.Equal("other", await (Task<string>)self.InstanceAsyncWithoutThis(targets, other));
+        Assert.Single(targets);
+        Assert.Same((object)self, targets[0]);
+        targets.Clear();
+
+        var ie = (IEnumerator)self.InstanceEnumeratorWithoutThis(targets, other);
+        Assert.True(ie.MoveNext());
+        Assert.Equal("other", ie.Current);
+        Assert.False(ie.MoveNext());
+        Assert.Single(targets);
+        Assert.Same((object)self, targets[0]);
+        targets.Clear();
+
+        var enumerableItems = new List<string>();
+        foreach (var item in (IEnumerable<string>)self.InstanceEnumerableWithoutThis(targets, other)) enumerableItems.Add(item);
+        Assert.Equal(["other"], enumerableItems);
+        Assert.Single(targets);
+        Assert.Same((object)self, targets[0]);
+        targets.Clear();
+
+        var iaItems = new List<string>();
+        await foreach (var item in (IAsyncEnumerable<string>)self.InstanceAsyncEnumerableWithoutThis(targets, other)) iaItems.Add(item);
+        Assert.Equal(["other"], iaItems);
+        Assert.Single(targets);
+        Assert.Same((object)self, targets[0]);
+        targets.Clear();
+
+        Assert.Equal("self:other", await (Task<string>)self.InstanceAsyncWithThisAndOther(targets, other));
+        Assert.Single(targets);
+        Assert.Same((object)self, targets[0]);
+        targets.Clear();
+
+        // 3. Struct state machine methods without referencing `this` must emit valid ldobj IL
+        var st = Assembly.GetInstance(nameof(StateMachineThisStruct));
+        st.Id = 42;
+
+        Assert.Equal(123, await (Task<int>)st.AsyncWithoutThis(targets));
+        Assert.Single(targets);
+        Assert.Equal(42, ((dynamic)targets[0]).Id);
+        targets.Clear();
+
+        var stEnum = (IEnumerator)st.EnumeratorWithoutThis(targets);
+        Assert.True(stEnum.MoveNext());
+        Assert.Equal(123, stEnum.Current);
+        Assert.False(stEnum.MoveNext());
+        Assert.Single(targets);
+        Assert.Equal(42, ((dynamic)targets[0]).Id);
+        targets.Clear();
+
+        var stEnumerableItems = new List<int>();
+        foreach (var item in (IEnumerable<int>)st.EnumerableWithoutThis(targets)) stEnumerableItems.Add(item);
+        Assert.Equal([123], stEnumerableItems);
+        Assert.Single(targets);
+        Assert.Equal(42, ((dynamic)targets[0]).Id);
+        targets.Clear();
+
+        var stAsyncItems = new List<int>();
+        await foreach (var item in (IAsyncEnumerable<int>)st.AsyncEnumerableWithoutThis(targets)) stAsyncItems.Add(item);
+        Assert.Equal([123], stAsyncItems);
+        Assert.Single(targets);
+        Assert.Equal(42, ((dynamic)targets[0]).Id);
+        targets.Clear();
+
+        // 4. Generic struct state machine methods without referencing `this`
+        var gst = Assembly.GetInstance("StateMachineThisGenericStruct`1", false, t => t.MakeGenericType(typeof(string)));
+        gst.Value = "hello";
+
+        Assert.Equal(456, await (Task<int>)gst.AsyncWithoutThis(targets));
+        Assert.Single(targets);
+        Assert.Equal("hello", ((dynamic)targets[0]).Value);
+        targets.Clear();
+
+        var gstEnum = (IEnumerator)gst.EnumeratorWithoutThis(targets);
+        Assert.True(gstEnum.MoveNext());
+        Assert.Equal(456, gstEnum.Current);
+        Assert.False(gstEnum.MoveNext());
+        Assert.Single(targets);
+        Assert.Equal("hello", ((dynamic)targets[0]).Value);
+        targets.Clear();
+
+        var gstAsyncItems = new List<int>();
+        await foreach (var item in (IAsyncEnumerable<int>)gst.AsyncEnumerableWithoutThis(targets)) gstAsyncItems.Add(item);
+        Assert.Equal([456], gstAsyncItems);
+        Assert.Single(targets);
+        Assert.Equal("hello", ((dynamic)targets[0]).Value);
+    }
 }

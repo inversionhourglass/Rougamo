@@ -376,10 +376,11 @@ namespace Rougamo.Fody
             var disposed = stateMachineTypeDef.Fields.Single(x => x.Name == Constants.FIELD_Disposed);
             var builder = stateMachineTypeDef.Fields.Single(x => x.Name == Constants.FIELD_Builder);
             var promise = stateMachineTypeDef.Fields.Single(x => x.Name == Constants.FIELD_Promise);
-            var declaringThis = ResolveDeclaringThisField(stateMachineTypeDef);
             FieldDefinition? recordedReturn = null;
             var transitParameters = StateMachineParameterFields(rouMethod);
             var parameters = isEnumerator ? transitParameters : IteratorGetPrivateParameterFields(getEnumeratorMethodDef!, transitParameters);
+            var declaringThis = ResolveDeclaringThisField(rouMethod, stateMachineTypeDef, transitParameters, parameters);
+            var transitDeclaringThis = stateMachineTypeDef.Fields.SingleOrDefault(x => x.Name == $"<>3__{Constants.FIELD_This}");
             if (Configuration.RecordingIteratorReturns && rouMethod.Features.HasIntersection(Feature.OnSuccess | Feature.OnExit) && (rouMethod.MethodContextOmits & Omit.ReturnValue) == 0)
             {
                 var listReturnsRef = new GenericInstanceType(_tListRef);
@@ -421,7 +422,7 @@ namespace Rougamo.Fody
                 .AddUniqueField(moAwaiter)
                 .AddUniqueField(innerException);
 
-            return new(mos, methodContext, state, current, initialThreadId, disposed, builder, promise, recordedReturn, declaringThis, iterator, awaiter, moAwaiter, innerException, transitParameters, parameters);
+            return new(mos, methodContext, state, current, initialThreadId, disposed, builder, promise, recordedReturn, declaringThis, transitDeclaringThis, iterator, awaiter, moAwaiter, innerException, transitParameters, parameters);
         }
     }
 }

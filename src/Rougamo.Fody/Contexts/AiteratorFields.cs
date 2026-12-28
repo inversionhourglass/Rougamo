@@ -7,7 +7,7 @@ namespace Rougamo.Fody.Contexts
         FieldDefinition state, FieldDefinition current,
         FieldDefinition initialThreadId, FieldDefinition disposed,
         FieldDefinition builder, FieldDefinition promise,
-        FieldDefinition? recordedReturn, FieldDefinition? declaringThis,
+        FieldDefinition? recordedReturn, FieldDefinition? declaringThis, FieldDefinition? transitDeclaringThis,
         FieldDefinition iterator, FieldDefinition awaiter, FieldDefinition moAwaiter,
         FieldDefinition? innerException,
         FieldDefinition?[] transitParameters, FieldDefinition?[] parameters) : IIteratorFields
@@ -35,6 +35,8 @@ namespace Rougamo.Fody.Contexts
         public FieldDefinition?[] Parameters { get; } = parameters;
 
         public FieldDefinition? DeclaringThis { get; set; } = declaringThis;
+
+        public FieldDefinition? TransitDeclaringThis { get; } = transitDeclaringThis;
 
         public FieldDefinition Awaiter { get; set; } = awaiter!;
 

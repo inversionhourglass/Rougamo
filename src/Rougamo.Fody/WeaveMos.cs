@@ -102,13 +102,21 @@ namespace Rougamo.Fody
             }
         }
 
-        private FieldDefinition? ResolveDeclaringThisField(TypeDefinition stateMachineTypeDef)
+        private FieldDefinition? ResolveDeclaringThisField(RouMethod rouMethod, TypeDefinition stateMachineTypeDef, params IEnumerable<FieldDefinition?>[] parameterFieldGroups)
         {
+            if (rouMethod.MethodDef.IsStatic) return null;
+
+            var parameterFieldSet = new HashSet<FieldDefinition>(parameterFieldGroups.SelectMany(g => g).Where(x => x != null)!);
+
             // Unity 的 IL 编译器会为状态机生成多个类型与外部类相同的字段（例如一个 this 字段和一个名为 xxxwrap 的包装字段），
-            // 直接使用 Single/SingleOrDefault 会抛异常。这里按名称过滤掉包含 "wrap" 的字段后取第一个匹配项。
+            // 同时方法本身也可能包含与宿主类同类型的参数或局部变量字段。
+            // 这里排除参数字段与 wrap 字段，优先精确匹配标准编译器生成的 this 字段，再回退到含 __this / $this 的编译器字段。
             var candidates = stateMachineTypeDef.Fields
                 .Where(fieldDef =>
                 {
+                    if (parameterFieldSet.Contains(fieldDef)) return false;
+                    if (fieldDef.Name.StartsWith("<>3__")) return false;
+
                     try
                     {
                         var matched = fieldDef.FieldType.Resolve() == stateMachineTypeDef.DeclaringType;
@@ -124,12 +132,19 @@ namespace Rougamo.Fody
                 })
                 .ToArray();
 
-            if (candidates.Length > 1)
+            var exact = candidates.FirstOrDefault(c => c.Name == Constants.FIELD_This || c.Name == "$this");
+            if (exact != null) return exact;
+
+            var compilerGenerated = candidates
+                .Where(c => c.Name.Contains("__this") || c.Name.StartsWith("$this"))
+                .ToArray();
+
+            if (compilerGenerated.Length > 1)
             {
-                WriteWarning($"State machine {stateMachineTypeDef} has multiple declaring-this candidates: {string.Join(", ", candidates.Select(c => c.Name))}, use the first one.");
+                WriteWarning($"State machine {stateMachineTypeDef} has multiple declaring-this candidates: {string.Join(", ", compilerGenerated.Select(c => c.Name))}, use the first one.");
             }
 
-            return candidates.FirstOrDefault();
+            return compilerGenerated.FirstOrDefault();
         }
 
         private IList<Instruction> NewMo(RouMethod rouMethod, Mo mo, TsMo tMo, MethodSimulation executingMethod, List<IParameterSimulation> pooledItems)

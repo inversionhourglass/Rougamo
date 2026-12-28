@@ -847,8 +847,8 @@ namespace Rougamo.Fody
                 : null;
             var builder = stateMachineTypeDef.Fields.Single(x => x.Name == Constants.FIELD_Builder);
             var state = stateMachineTypeDef.Fields.Single(x => x.Name == Constants.FIELD_State);
-            var declaringThis = ResolveDeclaringThisField(stateMachineTypeDef);
             var parameters = StateMachineParameterFields(rouMethod);
+            var declaringThis = ResolveDeclaringThisField(rouMethod, stateMachineTypeDef, parameters);
 
             stateMachineTypeDef
                 .AddUniqueField(methodContext)
@@ -1043,9 +1043,13 @@ namespace Rougamo.Fody
 
             fields.DeclaringThis = thisFieldDef;
 
+            var loadThis = rouMethod.MethodDef.DeclaringType.IsValueType
+                ? new[] { Create(OpCodes.Ldarg_0), Create(OpCodes.Ldobj, this.Import(rouMethod.MethodDef.DeclaringType.MakeReference())) }
+                : new[] { Create(OpCodes.Ldarg_0) };
+
             rouMethod.MethodDef.Body.Instructions.InsertBefore(anchor, [
                 loadStateMachine.Clone(),
-                Create(OpCodes.Ldarg_0),
+                .. loadThis,
                 Create(OpCodes.Stfld, thisFieldRef)
             ]);
 
