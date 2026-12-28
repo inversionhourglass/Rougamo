@@ -348,7 +348,6 @@ public class IssueTest
 
 #if NET11_0_OR_GREATER
     // Issue #113 针对 .NET 11 runtime-async 原生织入进行端到端验证。
-    // （在旧 TFM 的 WeavingAsync 状态机路径上，vPersistentInnerException 作为局部变量存在既有缺陷，跨 await 会丢失异常，待单独 PR 修复。）
     [Fact]
     public async Task Issue113StandardReturnTypesTest()
     {
@@ -641,4 +640,126 @@ public class IssueTest
         }
     }
 #endif
+
+    [Fact]
+    public async Task Issue114AsyncUnhandledExceptionNotSwallowedTest()
+    {
+        var instance = Assembly.GetInstance(nameof(Issue114));
+        var logs = new List<string>();
+
+        var ex1 = await Assert.ThrowsAsync<InvalidOperationException>(() => (Task)instance.ThrowTaskAsync(logs));
+        Assert.Equal("boom-task", ex1.Message);
+        Assert.Equal(["OnEntryAsync", "Body", "OnExceptionAsync:boom-task", "OnExitAsync"], logs);
+        logs.Clear();
+
+        var ex2 = await Assert.ThrowsAsync<InvalidOperationException>(() => (Task<string>)instance.ThrowGenericTaskAsync(logs));
+        Assert.Equal("boom-task-t", ex2.Message);
+        Assert.Equal(["OnEntryAsync", "Body", "OnExceptionAsync:boom-task-t", "OnExitAsync"], logs);
+        logs.Clear();
+
+        var ex3 = await Assert.ThrowsAsync<InvalidOperationException>(() => ((ValueTask)instance.ThrowValueTaskAsync(logs)).AsTask());
+        Assert.Equal("boom-vt", ex3.Message);
+        Assert.Equal(["OnEntryAsync", "Body", "OnExceptionAsync:boom-vt", "OnExitAsync"], logs);
+        logs.Clear();
+
+        var ex4 = await Assert.ThrowsAsync<InvalidOperationException>(() => ((ValueTask<int>)instance.ThrowGenericValueTaskAsync(logs)).AsTask());
+        Assert.Equal("boom-vt-t", ex4.Message);
+        Assert.Equal(["OnEntryAsync", "Body", "OnExceptionAsync:boom-vt-t", "OnExitAsync"], logs);
+        logs.Clear();
+
+        var ex5 = await Assert.ThrowsAsync<InvalidOperationException>(() => (Task)instance.WrapperSyncThrow(logs));
+        Assert.Equal("boom-wrapper", ex5.Message);
+        Assert.Equal(["OnEntryAsync", "Wrapper", "OnExceptionAsync:boom-wrapper", "OnExitAsync"], logs);
+        logs.Clear();
+
+        var ex6 = await Assert.ThrowsAsync<InvalidOperationException>(() => (Task)instance.SyncExAsyncExitThrow(logs));
+        Assert.Equal("boom-sync-ex", ex6.Message);
+        Assert.Equal(["OnEntry", "Body", "OnException:boom-sync-ex", "OnExitAsync"], logs);
+        logs.Clear();
+
+        var ex7 = await Assert.ThrowsAsync<InvalidOperationException>(() => (Task)instance.AsyncExSyncExitThrow(logs));
+        Assert.Equal("boom-async-ex", ex7.Message);
+        Assert.Equal(["OnEntryAsync", "Body", "OnExceptionAsync:boom-async-ex", "OnExit"], logs);
+        logs.Clear();
+
+        var ex8 = await Assert.ThrowsAsync<InvalidOperationException>(() => (Task)instance.OnlyEntryExitThrow(logs));
+        Assert.Equal("boom-exit-only", ex8.Message);
+        Assert.Equal(["OnEntryAsync", "Body", "OnExitAsync"], logs);
+    }
+
+    [Fact]
+    public async Task Issue114HandledExceptionAndRetryAcrossAsyncHooksTest()
+    {
+        var instance = Assembly.GetInstance(nameof(Issue114));
+        var logs = new List<string>();
+
+        await (Task)instance.HandledTaskWithAsyncExit(logs);
+        Assert.Equal(["Body", "OnExceptionAsync:handled-void", "OnExitAsync"], logs);
+        logs.Clear();
+
+        var recovered = await (Task<string>)instance.HandledGenericTaskWithAsyncExit(logs);
+        Assert.Equal("recovered", recovered);
+        Assert.Equal(["Body", "OnExceptionAsync:handled-str", "OnExitAsync"], logs);
+        logs.Clear();
+
+        var recoveredInt = await (ValueTask<int>)instance.HandledValueTaskWithAsyncExit(logs);
+        Assert.Equal(42, recoveredInt);
+        Assert.Equal(["Body", "OnExceptionAsync:handled-int", "OnExitAsync"], logs);
+        logs.Clear();
+
+        var retryOk = await (Task<int>)instance.RetryThenSucceed(logs);
+        Assert.Equal(100, retryOk);
+        Assert.Equal(["OnEntryAsync", "Try", "OnExceptionAsync:first-fail:1", "Try", "OnSuccessAsync:100", "OnExitAsync"], logs);
+        logs.Clear();
+
+        var retryEx = await Assert.ThrowsAsync<InvalidOperationException>(() => (Task<int>)instance.RetryExhaustedThrowsLast(logs));
+        Assert.Equal("fail-2", retryEx.Message);
+        Assert.Equal(["OnEntryAsync", "Try", "OnExceptionAsync:fail-1:1", "Try", "OnExceptionAsync:fail-2:0", "OnExitAsync"], logs);
+    }
+
+    [Fact]
+    public async Task Issue114AsyncIteratorUnhandledExceptionNotSwallowedTest()
+    {
+        var instance = Assembly.GetInstance(nameof(Issue114));
+        var logs = new List<string>();
+
+        var yielded = new List<int>();
+        var ex1 = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await foreach (var item in (IAsyncEnumerable<int>)instance.AsyncEnumerableThrow(logs))
+            {
+                yielded.Add(item);
+            }
+        });
+        Assert.Equal("boom-iter", ex1.Message);
+        Assert.Equal([1], yielded);
+        Assert.Equal(["OnEntryAsync", "IterStart", "OnExceptionAsync:boom-iter", "OnExitAsync"], logs);
+        logs.Clear();
+        yielded.Clear();
+
+        var ex2 = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await foreach (var item in (IAsyncEnumerable<int>)instance.AsyncEnumerableThrowWithAsyncDispose(logs))
+            {
+                yielded.Add(item);
+            }
+        });
+        Assert.Equal("boom-iter-dispose", ex2.Message);
+        Assert.Equal([1], yielded);
+        Assert.Equal(["OnEntryAsync", "IterStart", "IterFinally", "OnExceptionAsync:boom-iter-dispose", "OnExitAsync"], logs);
+        logs.Clear();
+        yielded.Clear();
+
+        var enumerator = (IAsyncEnumerator<int>)instance.AsyncEnumeratorThrowWithAsyncDispose(logs);
+        var ex3 = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            while (await enumerator.MoveNextAsync())
+            {
+                yielded.Add(enumerator.Current);
+            }
+        });
+        Assert.Equal("boom-enum-dispose", ex3.Message);
+        Assert.Equal([10], yielded);
+        Assert.Equal(["OnEntryAsync", "EnumStart", "EnumFinally", "OnExceptionAsync:boom-enum-dispose", "OnExitAsync"], logs);
+    }
 }
