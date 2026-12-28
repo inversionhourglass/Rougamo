@@ -743,7 +743,11 @@ public class IssueTest
             items.Add(item);
         }
         Assert.Equal([1, 2], items);
+#if DEBUG
+        Assert.Equal(["OnEntryAsync", "BeforeYield", "OnSuccessAsync:System.Int32[]", "OnExitAsync"], logs);
+#else
         Assert.Equal(["OnEntryAsync", "BeforeYield", "OnSuccessAsync:", "OnExitAsync"], logs);
+#endif
     }
 
     [Fact]
