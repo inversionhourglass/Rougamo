@@ -61,17 +61,14 @@
 
   <Target Name="GenerateMono48MirrorTests" BeforeTargets="BeforeCompile" Condition="'$(TargetFramework)'=='net48' and '$(MonoCompat)'=='true' and '$(SkipMono48MirrorGeneration)'!='true'">
     <Exec Command="$(Mono48MirrorGeneratorShell) -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\Mono48\Generate-Mono48Mirror.ps1&quot; -ProjectRoot &quot;$(MSBuildProjectDirectory)&quot; -Configuration &quot;$(Configuration)&quot;" />
+    <ItemGroup>
+      <Compile Remove="Mono48\Mono48MirrorTests.g.cs" />
+      <Compile Include="Mono48\Mono48MirrorTests.g.cs" />
+    </ItemGroup>
   </Target>
 
-  <ItemGroup Condition="'$(TargetFramework)'!='net48'">
+  <ItemGroup Condition="'$(TargetFramework)'!='net48' or '$(MonoCompat)'!='true'">
     <Compile Remove="MonoTests.cs" />
-  </ItemGroup>
-
-  <ItemGroup Condition="'$(TargetFramework)'=='net48' and '$(MonoCompat)'!='true'">
-    <Compile Remove="MonoTests.cs" />
-  </ItemGroup>
-
-  <ItemGroup Condition="'$(TargetFramework)'=='net48' and '$(MonoCompat)'!='true'">
     <Compile Remove="Mono48\Mono48MirrorTests.g.cs" />
   </ItemGroup>
 
