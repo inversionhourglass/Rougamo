@@ -70,6 +70,7 @@
         public const string METHOD__Singleton = "$Singleton";
         public const string METHOD_Get = "Get";
         public const string METHOD_Return = "Return";
+        public const string METHOD_ResetForRetry = "ResetForRetry";
         public const string METHOD_AwaitOnCompleted = "AwaitOnCompleted";
     }
 }

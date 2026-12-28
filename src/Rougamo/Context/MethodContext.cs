@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
@@ -240,6 +241,20 @@ namespace Rougamo.Context
             RetryCount = 0;
         }
 
+        /// <summary>
+        /// Reset per-attempt execution state before retrying the target method.
+        /// </summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public void ResetForRetry()
+        {
+            ReturnValue = null;
+            ReturnValueReplaced = false;
+            ReturnValueModifier = null;
+            Exception = null;
+            ExceptionHandled = false;
+            ExceptionHandler = null;
+        }
+
         /// <inheritdoc/>
         public bool TryReset()
         {
@@ -252,12 +267,7 @@ namespace Rougamo.Context
             Arguments = [];
             RetryCount = 0;
             RewriteArguments = false;
-            ReturnValue = null;
-            ReturnValueReplaced = false;
-            ReturnValueModifier = null;
-            Exception = null;
-            ExceptionHandled = false;
-            ExceptionHandler = null;
+            ResetForRetry();
 
             return true;
         }

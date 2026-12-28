@@ -329,8 +329,12 @@ namespace Rougamo.Fody
             // .if (context.RetryCount > 0)
             return vContext.Value.P_RetryCount.Gt(0).If(anchor =>
             {
-                // .goto RETRY;
-                return [Create(insideBlock ? OpCodes.Leave : OpCodes.Br, context.AnchorRetry)];
+                return [
+                    // .context.ResetForRetry();
+                    .. vContext.Value.M_ResetForRetry.Call(tWeavingTarget.M_Proxy),
+                    // .goto RETRY;
+                    Create(insideBlock ? OpCodes.Leave : OpCodes.Br, context.AnchorRetry)
+                ];
             });
         }
 

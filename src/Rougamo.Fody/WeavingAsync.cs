@@ -542,6 +542,8 @@ namespace Rougamo.Fody
             return tStateMachine.F_MethodContext.Value.P_RetryCount.Gt(0).If(anchor =>
             {
                 return [
+                    // ._context.ResetForRetry();
+                    .. tStateMachine.F_MethodContext.Value.M_ResetForRetry.Call(tStateMachine.M_MoveNext),
                     // .state = -1;
                     .. vState.Assign(-1),
                     // .goto RETRY;

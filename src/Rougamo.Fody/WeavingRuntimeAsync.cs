@@ -137,7 +137,7 @@ namespace Rougamo.Fody
                         // 全同步快路径：直接同步执行 OnException / OnExit 并 rethrow
                         instructions.Add(vContext.Value.P_Exception.Assign(vException));
                         instructions.Add(SyncMosOn(rouMethod, tWeavingTarget, vContext, vMos, Feature.OnException, mo => mo.M_OnException));
-                        instructions.Add(RuntimeAsyncCheckRetry(rouMethod, vContext, context, Feature.OnException, true));
+                        instructions.Add(RuntimeAsyncCheckRetry(rouMethod, mProxy, vContext, context, Feature.OnException, true));
                         instructions.Add(RuntimeAsyncSaveResultIfExceptionHandled(rouMethod, mProxy, vContext, vResult, ref vExceptionHandled));
                         instructions.Add(SyncMosOn(rouMethod, tWeavingTarget, vContext, vMos, Feature.OnExit, mo => mo.M_OnExit));
                         instructions.Add(RuntimeAsyncReturnIfExceptionHandled(vExceptionHandled, context));
@@ -161,7 +161,7 @@ namespace Rougamo.Fody
                 // .mo.OnSuccess / Await(mo.OnSuccessAsync)
                 instructions.Add(RuntimeAsyncMosOn(rouMethod, tWeavingTarget, vContext, vMos, Feature.OnSuccess, ForceSync.OnSuccess, mo => mo.M_OnSuccess, mo => mo.M_OnSuccessAsync));
                 // .if (context.RetryCount > 0) goto RETRY;
-                instructions.Add(RuntimeAsyncCheckRetry(rouMethod, vContext, context, Feature.OnSuccess, false));
+                instructions.Add(RuntimeAsyncCheckRetry(rouMethod, mProxy, vContext, context, Feature.OnSuccess, false));
                 // .if (context.ReturnValueReplaced) result = context.ReturnValue;
                 instructions.Add(SyncSaveResultIfReturnValueReplaced(rouMethod, tWeavingTarget, vContext, vResult));
 
@@ -171,7 +171,7 @@ namespace Rougamo.Fody
                 instructions.Add(RuntimeAsyncMosOn(rouMethod, tWeavingTarget, vContext, vMos, Feature.OnExit, ForceSync.OnExit, mo => mo.M_OnExit, mo => mo.M_OnExitAsync));
                 if (vPersistentException != null)
                 {
-                    instructions.Add(RuntimeAsyncThrowIfExceptionNotHandled(rouMethod, mProxy, vPersistentException, ref vExceptionHandled));
+                    instructions.Add(RuntimeAsyncThrowIfExceptionNotHandled(rouMethod, vContext, vPersistentException));
                 }
 
                 // .goto poolFinallyEnd;
@@ -184,9 +184,9 @@ namespace Rougamo.Fody
                     // .mo.OnException / Await(mo.OnExceptionAsync)
                     instructions.Add(RuntimeAsyncMosOn(rouMethod, tWeavingTarget, vContext, vMos, Feature.OnException, ForceSync.OnException, mo => mo.M_OnException, mo => mo.M_OnExceptionAsync));
                     // .if (context.RetryCount > 0) goto RETRY;
-                    instructions.Add(RuntimeAsyncCheckRetry(rouMethod, vContext, context, Feature.OnException, false));
+                    instructions.Add(RuntimeAsyncCheckRetry(rouMethod, mProxy, vContext, context, Feature.OnException, false));
                     // .if (context.ExceptionHandled) result = context.ReturnValue;
-                    instructions.Add(RuntimeAsyncSaveResultIfExceptionHandled(rouMethod, mProxy, vContext, vResult, ref vExceptionHandled));
+                    instructions.Add(RuntimeAsyncSaveResultIfExceptionHandled(rouMethod, vContext, vResult));
                     // .goto ON_EXIT;
                     instructions.Add(Create(OpCodes.Br, context.AnchorOnExit));
                 }
@@ -298,15 +298,23 @@ namespace Rougamo.Fody
             });
         }
 
-        private IList<Instruction> RuntimeAsyncCheckRetry(RouMethod rouMethod, VariableSimulation<TsMethodContext> vContext, RuntimeAsyncContext context, Feature action, bool insideBlock)
+        private IList<Instruction> RuntimeAsyncCheckRetry(RouMethod rouMethod, MethodSimulation mProxy, VariableSimulation<TsMethodContext> vContext, RuntimeAsyncContext context, Feature action, bool insideBlock)
         {
 #pragma warning disable CS0618 // Type or member is obsolete
             if (!rouMethod.Features.Contains(Feature.RetryAny | action)) return [];
 #pragma warning restore CS0618 // Type or member is obsolete
 
             return vContext.Value.P_RetryCount.Gt(0).If(_ => [
+                .. vContext.Value.M_ResetForRetry.Call(mProxy),
                 Create(insideBlock ? OpCodes.Leave : OpCodes.Br, context.AnchorRetry)
             ]);
+        }
+
+        private IList<Instruction> RuntimeAsyncSaveResultIfExceptionHandled(RouMethod rouMethod, VariableSimulation<TsMethodContext> vContext, VariableSimulation? vResult)
+        {
+            if (vResult == null || !rouMethod.Features.Contains(Feature.ExceptionHandle) || rouMethod.MethodContextOmits.Contains(Omit.ReturnValue)) return [];
+
+            return vContext.Value.P_ExceptionHandled.If(_ => vResult.Assign(vContext.Value.P_ReturnValue));
         }
 
         private IList<Instruction> RuntimeAsyncSaveResultIfExceptionHandled(RouMethod rouMethod, MethodSimulation mProxy, VariableSimulation<TsMethodContext> vContext, VariableSimulation? vResult, ref VariableSimulation? vExceptionHandled)
@@ -332,7 +340,7 @@ namespace Rougamo.Fody
             return vExceptionHandled.If(_ => [Create(OpCodes.Leave, context.AnchorReturnResult)]);
         }
 
-        private IList<Instruction> RuntimeAsyncThrowIfExceptionNotHandled(RouMethod rouMethod, MethodSimulation mProxy, VariableSimulation vPersistentException, ref VariableSimulation? vExceptionHandled)
+        private IList<Instruction> RuntimeAsyncThrowIfExceptionNotHandled(RouMethod rouMethod, VariableSimulation<TsMethodContext> vContext, VariableSimulation vPersistentException)
         {
             IList<Instruction> throwInsts = [
                 .. vPersistentException.Load(),
@@ -342,8 +350,7 @@ namespace Rougamo.Fody
 
             if (rouMethod.Features.Contains(Feature.ExceptionHandle) && !rouMethod.MethodContextOmits.Contains(Omit.ReturnValue))
             {
-                vExceptionHandled ??= mProxy.CreateVariable(_tBooleanRef);
-                throwInsts = vExceptionHandled.IfNot(_ => throwInsts);
+                throwInsts = vContext.Value.P_ExceptionHandled.IfNot(_ => throwInsts);
             }
 
             return vPersistentException.IsNull().IfNot(_ => throwInsts);
