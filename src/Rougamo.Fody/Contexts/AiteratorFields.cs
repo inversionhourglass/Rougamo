@@ -9,6 +9,7 @@ namespace Rougamo.Fody.Contexts
         FieldDefinition builder, FieldDefinition promise,
         FieldDefinition? recordedReturn, FieldDefinition? declaringThis,
         FieldDefinition iterator, FieldDefinition awaiter, FieldDefinition moAwaiter,
+        FieldDefinition? innerException,
         FieldDefinition?[] transitParameters, FieldDefinition?[] parameters) : IIteratorFields
     {
         public FieldDefinition[] Mos { get; } = mos;
@@ -40,6 +41,8 @@ namespace Rougamo.Fody.Contexts
         public FieldDefinition Iterator { get; set; } = iterator!;
 
         public FieldDefinition MoAwaiter { get; } = moAwaiter!;
+
+        public FieldDefinition? InnerException { get; } = innerException;
 
         public void SetParameter(int index, FieldDefinition fieldDef)
         {

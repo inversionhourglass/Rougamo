@@ -9,7 +9,8 @@ namespace Rougamo.Fody.Contexts
             FieldDefinition methodContext, FieldDefinition state,
             FieldDefinition builder, FieldDefinition? declaringThis,
             FieldDefinition awaiter, FieldDefinition? moAwaiter,
-            FieldDefinition? result, FieldDefinition?[] parameters)
+            FieldDefinition? result, FieldDefinition? innerException,
+            FieldDefinition?[] parameters)
         {
             Mos = mos;
             MethodContext = methodContext;
@@ -20,6 +21,7 @@ namespace Rougamo.Fody.Contexts
             Awaiter = awaiter;
             MoAwaiter = moAwaiter ?? Awaiter;
             Result = result;
+            InnerException = innerException;
         }
 
         public FieldDefinition[] Mos { get; }
@@ -39,6 +41,8 @@ namespace Rougamo.Fody.Contexts
         public FieldDefinition MoAwaiter { get; set; }
 
         public FieldDefinition? Result { get; set; }
+
+        public FieldDefinition? InnerException { get; }
 
         public void SetParameter(int index, FieldDefinition fieldDef)
         {

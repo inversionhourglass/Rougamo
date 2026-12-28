@@ -27,6 +27,8 @@ namespace Rougamo.Fody.Simulations.Types
 
         public FieldSimulation<TsAwaiter> F_MoAwaiter { get; private set; }
 
+        public FieldSimulation? F_InnerException { get; private set; }
+
         public IAsyncBuilder FV_Builder => F_Builder.Value;
 
         public TsAsyncIteratorStateMachine SetFields(AiteratorFields fields)
@@ -44,6 +46,7 @@ namespace Rougamo.Fody.Simulations.Types
             F_Promise = fields.Promise.Simulate<TsManualResetValueTaskSourceCore>(this);
             F_Awaiter = fields.Awaiter.Simulate<TsAwaiter>(this);
             F_MoAwaiter = fields.MoAwaiter.Simulate<TsAwaiter>(this);
+            F_InnerException = fields.InnerException?.Simulate(this);
 
             return this;
         }

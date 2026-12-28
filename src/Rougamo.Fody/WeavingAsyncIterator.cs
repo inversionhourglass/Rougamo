@@ -76,7 +76,7 @@ namespace Rougamo.Fody
             var vMoAwaiter = tStateMachine.F_MoAwaiter == tStateMachine.F_Awaiter ? vAwaiter : mMoveNext.CreateVariable<TsAwaiter>(tStateMachine.F_MoAwaiter.Value);
             var vException = mMoveNext.CreateVariable(_tExceptionRef);
             var vInnerException = rouMethod.Features.HasIntersection(Feature.OnException | Feature.OnExit) ? mMoveNext.CreateVariable(_tExceptionRef) : null;
-            var vPersistentInnerException = vInnerException == null ? null : mMoveNext.CreateVariable(_tExceptionRef);
+            var fInnerException = tStateMachine.F_InnerException;
 
             Instruction? outerTryStart = null, outerCatchStart = null, outerCatchEnd = null, innerTryStart = null, innerCatchStart = null, innerCatchEnd = Create(OpCodes.Nop);
             Instruction? poolTryStart = null, poolFinallyStart = Create(OpCodes.Nop), poolFinallyEnd = Create(OpCodes.Nop), poolingEnd = Create(OpCodes.Nop);
@@ -169,10 +169,10 @@ namespace Rougamo.Fody
                             if (vInnerException != null)
                             {
                                 innerCatchStart = instructions.AddGetFirst(vInnerException.Assign(target => []));
-                                if (vPersistentInnerException != null)
+                                if (fInnerException != null)
                                 {
-                                    // persistentInnerException = innerException;
-                                    instructions.Add(vPersistentInnerException.Assign(vInnerException));
+                                    // ._innerException = innerException;
+                                    instructions.Add(fInnerException.Assign(vInnerException));
                                     instructions.Add(Create(OpCodes.Leave, innerCatchEnd));
                                 }
 
@@ -180,16 +180,16 @@ namespace Rougamo.Fody
                             }
 
                             // ._iterator.DisposeAsync();...
-                            instructions.Add(AiteratorDisposeAsync(rouMethod, tStateMachine, vHasNext, vPersistentInnerException, vMoAwaiter, vState, context));
+                            instructions.Add(AiteratorDisposeAsync(rouMethod, tStateMachine, vHasNext, fInnerException, vMoAwaiter, vState, context));
 
-                            if (vPersistentInnerException != null)
+                            if (fInnerException != null)
                             {
-                                // .if (persistentInnerException != null)
-                                instructions.Add(vPersistentInnerException.IsEqual(new Null(this)).IfNot(anchor =>
+                                // .if (_innerException != null)
+                                instructions.Add(fInnerException.IsNull().IfNot(anchor =>
                                 {
                                     return [
-                                        // ._context.Exception = persistentInnerException;
-                                        .. tStateMachine.F_MethodContext.Value.P_Exception.Assign(vPersistentInnerException),
+                                        // ._context.Exception = _innerException;
+                                        .. tStateMachine.F_MethodContext.Value.P_Exception.Assign(fInnerException),
                                         // .goto ON_EXCEPTION;
                                         Create(OpCodes.Br, context.AnchorOnExceptionAsync)
                                     ];
@@ -215,15 +215,15 @@ namespace Rougamo.Fody
                             // ._mo.OnExitAsync(_context).GetAwaiter(); ...
                             instructions.Add(AsyncMosOn(rouMethod, tStateMachine, vMoValueTask, vMoAwaiter, vState, context, Feature.OnExit, ForceSync.OnExit, fMo => fMo.Value.M_OnExit, fMo => fMo.Value.M_OnExitAsync));
 
-                            if (vPersistentInnerException != null)
+                            if (fInnerException != null)
                             {
-                                // .if (persistentInnerException != null) ExceptionDispatchInfo.Capture(persistentInnerException).Throw();
-                                instructions.Add(AiteratorThrowPersistentException(vPersistentInnerException));
+                                // .if (_innerException != null) ExceptionDispatchInfo.Capture(_innerException).Throw();
+                                instructions.Add(AiteratorThrowPersistentException(fInnerException));
                             }
                             // goto END;
                             instructions.Add(Create(OpCodes.Leave, context.AnchorEnd));
 
-                            if (vPersistentInnerException != null)
+                            if (fInnerException != null)
                             {
                                 // .ON_EXCEPTION
                                 instructions.Add(context.AnchorOnExceptionAsync);
@@ -300,18 +300,18 @@ namespace Rougamo.Fody
             SetTryCatch(mMoveNext.Def, outerTryStart, outerCatchStart, outerCatchEnd);
         }
 
-        private IList<Instruction> AiteratorThrowPersistentException(VariableSimulation vPersistentInnerException)
+        private IList<Instruction> AiteratorThrowPersistentException(FieldSimulation fInnerException)
         {
-            // .if (persistentInnerException != null)
-            return vPersistentInnerException.IsEqual(new Null(this)).IfNot(anchor => [
-                // .ExceptionDispatchInfo.Capture(persistentInnerException).Throw();
-                .. vPersistentInnerException.Load(),
+            // .if (_innerException != null)
+            return fInnerException.IsNull().IfNot(anchor => [
+                // .ExceptionDispatchInfo.Capture(_innerException).Throw();
+                .. fInnerException.Load(),
                 Create(OpCodes.Call, _mExceptionDispatchInfoCaptureRef),
                 Create(OpCodes.Callvirt, _mExceptionDispatchInfoThrowRef)
             ]);
         }
 
-        private IList<Instruction> AiteratorDisposeAsync(RouMethod rouMethod, TsAsyncIteratorStateMachine tStateMachine, VariableSimulation vHasNext, VariableSimulation? vException, VariableSimulation<TsAwaiter> vMoAwaiter, VariableSimulation vState, IAsyncContext context)
+        private IList<Instruction> AiteratorDisposeAsync(RouMethod rouMethod, TsAsyncIteratorStateMachine tStateMachine, VariableSimulation vHasNext, FieldSimulation? fException, VariableSimulation<TsAwaiter> vMoAwaiter, VariableSimulation vState, IAsyncContext context)
         {
             var vDisposeTask = tStateMachine.M_MoveNext.CreateVariable<TsAwaitable>(tStateMachine.F_Iterator.Value.M_DisposeAsync.Result);
             context.AwaitFirst = true;
@@ -325,11 +325,11 @@ namespace Rougamo.Fody
                 Create(OpCodes.Br, context.GetNextStateReadyAnchor()),
                 .. AsyncAwaitMoAwaiterIfNeed(rouMethod, tStateMachine, vMoAwaiter, vState, context)
             ];
-            if (vException != null)
+            if (fException != null)
             {
                 var anchor = Create(OpCodes.Nop);
-                // .if (exception != null || !hasNext)
-                return vException.IsNull().If(anchor, null, (a1, a2) => vHasNext.IfNot(_ => [Create(OpCodes.Br, anchor)]), (a1, a2) => body);
+                // .if (_innerException != null || !hasNext)
+                return fException.IsNull().If(anchor, null, (a1, a2) => vHasNext.IfNot(_ => [Create(OpCodes.Br, anchor)]), (a1, a2) => body);
             }
             return vHasNext.IfNot(_ => body);
         }
@@ -386,14 +386,18 @@ namespace Rougamo.Fody
             var iterator = new FieldDefinition(Constants.FIELD_Iterator, FieldAttributes.Private, this.Import(enumeratorTypeRef));
             var awaiter = new FieldDefinition(Constants.FIELD_Awaiter, FieldAttributes.Private, this.Import(awaiterTypeRef));
             var moAwaiter = new FieldDefinition(Constants.FIELD_MoAwaiter, FieldAttributes.Private, _tValueTaskAwaiterRef);
+            var innerException = rouMethod.Features.HasIntersection(Feature.OnException | Feature.OnExit)
+                ? new FieldDefinition(Constants.FIELD_RougamoException, FieldAttributes.Private, _tExceptionRef)
+                : null;
 
             stateMachineTypeDef
                 .AddUniqueField(methodContext)
                 .AddUniqueField(iterator)
                 .AddUniqueField(awaiter)
-                .AddUniqueField(moAwaiter);
+                .AddUniqueField(moAwaiter)
+                .AddUniqueField(innerException);
 
-            return new(mos, methodContext, state, current, initialThreadId, disposed, builder, promise, recordedReturn, declaringThis, iterator, awaiter, moAwaiter, transitParameters, parameters);
+            return new(mos, methodContext, state, current, initialThreadId, disposed, builder, promise, recordedReturn, declaringThis, iterator, awaiter, moAwaiter, innerException, transitParameters, parameters);
         }
     }
 }

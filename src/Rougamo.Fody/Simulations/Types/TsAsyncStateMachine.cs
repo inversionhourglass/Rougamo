@@ -21,6 +21,8 @@ namespace Rougamo.Fody.Simulations.Types
 
         public FieldSimulation? F_Result { get; private set; }
 
+        public FieldSimulation? F_InnerException { get; private set; }
+
         public IAsyncBuilder FV_Builder => F_Builder.Value;
 
         public MethodSimulation M_SetStateMachine => MethodSimulate(Constants.METHOD_SetStateMachine, false);
@@ -36,6 +38,7 @@ namespace Rougamo.Fody.Simulations.Types
             F_Awaiter = fields.Awaiter.Simulate<TsAwaiter>(this);
             F_MoAwaiter = fields.MoAwaiter.Simulate<TsAwaiter>(this);
             F_Result = fields.Result?.Simulate(this);
+            F_InnerException = fields.InnerException?.Simulate(this);
 
             return this;
         }

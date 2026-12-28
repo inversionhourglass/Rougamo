@@ -54,6 +54,7 @@
         public const string FIELD_RougamoMo_Prefix = ">_<rougamo_mo_";
         public const string FIELD_RougamoMos = ">_<rougamo_mos";
         public const string FIELD_RougamoContext = ">_<rougamo_context";
+        public const string FIELD_RougamoException = ">_<rougamo_exception";
         public const string FIELD_Singleton = ">_<Singleton";
 
         public const string METHOD_OnEntry = "OnEntry";
