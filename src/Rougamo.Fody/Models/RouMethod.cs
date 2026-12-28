@@ -129,6 +129,7 @@ namespace Rougamo.Fody
                 {
                     var returnTypeDef = MethodDef.ReturnType.Resolve();
                     _isAsync = MethodDef.ReturnType.IsTask() || MethodDef.ReturnType.IsGenericTask() ||
+                                MethodDef.CustomAttributes.Any(x => x.Is(Constants.TYPE_AsyncMethodBuilderAttribute)) ||
                                 returnTypeDef != null && returnTypeDef.CustomAttributes.Any(x => x.Is(Constants.TYPE_AsyncMethodBuilderAttribute));
                 }
                 return _isAsync.Value;

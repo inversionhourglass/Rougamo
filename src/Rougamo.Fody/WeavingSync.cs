@@ -446,7 +446,14 @@ namespace Rougamo.Fody
                         throw new FodyWeavingException("Found AsyncStateMachineAttribute but the return type is not void", methodDef);
                     }
 
-                    WriteWarning($"[{methodDef}] The async void method may not be able to execute OnSuccess and OnExit at the right time, and may not be able to execute OnException when an exception occurs.", methodDef);
+                    if (methodDef.ReturnType.IsVoid())
+                    {
+                        WriteWarning($"[{methodDef}] The async void method may not be able to execute OnSuccess and OnExit at the right time, and may not be able to execute OnException when an exception occurs.", methodDef);
+                    }
+                    else
+                    {
+                        WriteWarning($"[{methodDef}] The async method returning '{methodDef.ReturnType.FullName}' does not have an accessible parameterless GetAwaiter() method, so it is woven synchronously like async void. OnSuccess/OnExit may execute before the async operation completes and OnException may not be triggered.", methodDef);
+                    }
                     asyncStateMachineAttribute = attribute;
                 }
             }

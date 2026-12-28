@@ -83,6 +83,7 @@ namespace Rougamo.Fody
             if (methodDef.IsInternalCall || methodDef.IsForwardRef || methodDef.IsSynchronized) return false;
             if (methodDef.CallingConvention == MethodCallingConvention.VarArg) return false;
             if (methodDef.CustomAttributes.Any(x => x.Is(Constants.TYPE_AsyncStateMachineAttribute))) return false;
+            if (methodDef.CustomAttributes.Any(x => x.Is(Constants.TYPE_AsyncMethodBuilderAttribute))) return false;
             if (methodDef.DeclaringType.IsByRefLike()) return false;
             if (methodDef.Parameters.Any(p => p.ParameterType.IsByReference || p.ParameterType.IsByRefLike())) return false;
 
@@ -93,13 +94,85 @@ namespace Rougamo.Fody
         {
             try
             {
-                return returnType.Resolve()?.Methods.Any(m => m.Name == Constants.METHOD_GetAwaiter) == true;
+                return TryResolveParameterlessPublicInstanceMethod(returnType, Constants.METHOD_GetAwaiter, out _);
             }
             catch (Exception ex)
             {
                 WriteWarning($"Unable to resolve {returnType} when checking GetAwaiter, treat as not having GetAwaiter: {ex.Message}");
                 return false;
             }
+        }
+
+        private static bool IsParameterlessPublicInstanceMethod(MethodDefinition methodDef, string methodName)
+        {
+            return methodDef.Name == methodName &&
+                   methodDef.IsPublic &&
+                   !methodDef.IsStatic &&
+                   !methodDef.HasGenericParameters &&
+                   methodDef.Parameters.Count == 0;
+        }
+
+        private static bool TryResolveParameterlessPublicInstanceMethod(TypeReference typeRef, string methodName, out MethodDefinition? methodDef)
+        {
+            methodDef = null;
+            var typeDef = typeRef.Resolve();
+            if (typeDef == null) return false;
+
+            if (typeDef.IsInterface)
+            {
+                var visited = new HashSet<TypeDefinition>();
+                var queue = new Queue<TypeDefinition>();
+                queue.Enqueue(typeDef);
+                while (queue.Count > 0)
+                {
+                    var current = queue.Dequeue();
+                    if (!visited.Add(current)) continue;
+
+                    var found = current.Methods.FirstOrDefault(m => IsParameterlessPublicInstanceMethod(m, methodName));
+                    if (found != null)
+                    {
+                        methodDef = found;
+                        return true;
+                    }
+
+                    foreach (var itf in current.Interfaces)
+                    {
+                        var itfDef = itf.InterfaceType.Resolve();
+                        if (itfDef != null) queue.Enqueue(itfDef);
+                    }
+                }
+                return false;
+            }
+
+            while (typeDef != null && typeDef.FullName != typeof(object).FullName)
+            {
+                var found = typeDef.Methods.FirstOrDefault(m => IsParameterlessPublicInstanceMethod(m, methodName));
+                if (found != null)
+                {
+                    methodDef = found;
+                    return true;
+                }
+                typeDef = typeDef.BaseType?.Resolve();
+            }
+
+            return false;
+        }
+
+        private static bool TryResolvePublicInstanceProperty(TypeReference typeRef, string propertyName, out PropertyDefinition? propertyDef)
+        {
+            propertyDef = null;
+            var typeDef = typeRef.Resolve();
+            while (typeDef != null && typeDef.FullName != typeof(object).FullName)
+            {
+                var found = typeDef.Properties.FirstOrDefault(p => p.Name == propertyName && p.GetMethod != null && p.GetMethod.IsPublic && !p.GetMethod.IsStatic);
+                if (found != null)
+                {
+                    propertyDef = found;
+                    return true;
+                }
+                typeDef = typeDef.BaseType?.Resolve();
+            }
+            return false;
         }
 
         private FieldDefinition? ResolveDeclaringThisField(RouMethod rouMethod, TypeDefinition stateMachineTypeDef, params IEnumerable<FieldDefinition?>[] parameterFieldGroups)

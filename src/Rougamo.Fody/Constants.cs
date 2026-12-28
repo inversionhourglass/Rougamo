@@ -25,6 +25,8 @@
         public const string TYPE_RougamoPool = "Rougamo.RougamoPool`1";
         public const string TYPE_ISyncMo = "Rougamo.ISyncMo";
         public const string TYPE_IAsyncMo = "Rougamo.IAsyncMo";
+        public const string TYPE_INotifyCompletion = "System.Runtime.CompilerServices.INotifyCompletion";
+        public const string TYPE_ICriticalNotifyCompletion = "System.Runtime.CompilerServices.ICriticalNotifyCompletion";
 
         public const string PROP_Flags = "Flags";
         public const string PROP_Pattern = "Pattern";
@@ -68,5 +70,6 @@
         public const string METHOD__Singleton = "$Singleton";
         public const string METHOD_Get = "Get";
         public const string METHOD_Return = "Return";
+        public const string METHOD_AwaitOnCompleted = "AwaitOnCompleted";
     }
 }

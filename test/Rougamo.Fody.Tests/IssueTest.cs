@@ -424,14 +424,74 @@ public class IssueTest
     }
 
     [Fact]
-    public void Issue111Test()
+    public async Task Issue111Test()
     {
         var instance = Assembly.GetInstance(nameof(Issue111));
         var logs = new List<string>();
 
+        // 1. NoAwaiterTask (UniTaskVoid style) sync fallback
         instance.NoAwaiterAsync(logs);
-
         Assert.Equal(["OnEntry", "OnSuccess", "OnExit"], logs);
+        logs.Clear();
+
+        var tcs = new TaskCompletionSource<bool>();
+        instance.NoAwaiterSuspendAsync(logs, tcs);
+        await tcs.Task;
+        Assert.Contains("OnEntry", logs);
+        Assert.Contains("BeforeYield", logs);
+        Assert.Contains("AfterYield", logs);
+        logs.Clear();
+
+        // 2. SimUniTask / SimUniTask<T> (ICriticalNotifyCompletion + AwaitUnsafeOnCompleted)
+        await (Task)instance.UniTaskVoidReturnAsync(logs).AsTask();
+        Assert.Equal(["OnEntry:False:Void", "Body", "OnSuccess:", "OnExit"], logs);
+        logs.Clear();
+
+        var uniVal = await (Task<int>)instance.UniTaskValueReturnAsync(logs).AsTask();
+        Assert.Equal(42, uniVal);
+        Assert.Equal(["OnEntry:True:Int32", "Body", "OnSuccess:42", "OnExit"], logs);
+        logs.Clear();
+
+        var uniWrap = await (Task<string>)instance.UniTaskWrapperAsync(logs).AsTask();
+        Assert.Equal("wrapped", uniWrap);
+        Assert.Equal(["OnEntry:True:String", "Wrapper", "OnSuccess:wrapped", "OnExit"], logs);
+        logs.Clear();
+
+        var uniEx = await Assert.ThrowsAsync<InvalidOperationException>(() => (Task)instance.UniTaskThrowAsync(logs).AsTask());
+        Assert.Equal("unitask-boom", uniEx.Message);
+        Assert.Equal(["OnEntry:False:Void", "OnException:unitask-boom", "OnExit"], logs);
+        logs.Clear();
+
+        // 3. SimUnityAwaitable / SimUnityAwaitable<T> (INotifyCompletion-only Awaiter -> AwaitOnCompleted)
+        await (Task)instance.UnityAwaitableVoidAsync(logs).AsTask();
+        Assert.Equal(["OnEntry:False:Void", "Body", "OnSuccess:", "OnExit"], logs);
+        logs.Clear();
+
+        var unityVal = await (Task<string>)instance.UnityAwaitableValueAsync(logs).AsTask();
+        Assert.Equal("unity-ok", unityVal);
+        Assert.Equal(["OnEntry:True:String", "Body", "OnSuccess:unity-ok", "OnExit"], logs);
+        logs.Clear();
+
+        // 4. Builder with only AwaitOnCompleted
+        await (Task)instance.OnlyAwaitOnCompletedAsync(logs).AsTask();
+        Assert.Equal(["OnEntry:False:Void", "Body", "OnSuccess:", "OnExit"], logs);
+        logs.Clear();
+
+        // 5. Overloaded GetAwaiter() + GetAwaiter(bool)
+        await (Task)instance.OverloadedGetAwaiterAsync(logs).AsTask();
+        Assert.Equal(["OnEntry:False:Void", "Body", "OnSuccess:", "OnExit"], logs);
+        logs.Clear();
+
+        // 6. Inherited GetAwaiter() and inherited GetResult()
+        await (Task)instance.DerivedAwaitableAsync(logs).AsTask();
+        Assert.Equal(["OnEntry:False:Void", "Body", "OnSuccess:", "OnExit"], logs);
+        logs.Clear();
+
+        // 7. C# 10 method-level [AsyncMethodBuilder]
+#if NET6_0_OR_GREATER
+        await (Task)instance.MethodLevelBuilderAsync(logs).AsTask();
+        Assert.Equal(["OnEntry:False:Void", "Body", "OnSuccess:", "OnExit"], logs);
+#endif
     }
 
 #if NET11_0_OR_GREATER

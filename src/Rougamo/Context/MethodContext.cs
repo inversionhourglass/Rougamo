@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -12,6 +13,9 @@ namespace Rougamo.Context
     /// </summary>
     public class MethodContext : IResettable
     {
+        private const string AsyncMethodBuilderAttributeFullName = "System.Runtime.CompilerServices.AsyncMethodBuilderAttribute";
+        private static readonly ConcurrentDictionary<Type, Type> _CustomTaskReturnTypes = new();
+
         private Type? _taskReturnType;
         private IDictionary? _datas;
         private MethodBase _method = null!;
@@ -97,10 +101,68 @@ namespace Rougamo.Context
                         {
                             returnType = returnType.GenericTypeArguments[0];
                         }
+                        else
+                        {
+                            returnType = ResolveCustomTaskReturnType(methodInfo, returnType);
+                        }
+                    }
+                    else if (returnType != typeof(void))
+                    {
+                        returnType = ResolveCustomTaskReturnType(methodInfo, returnType);
                     }
                     _taskReturnType = returnType;
                 }
                 return _taskReturnType;
+            }
+        }
+
+        private static Type ResolveCustomTaskReturnType(MethodInfo methodInfo, Type returnType)
+        {
+            if (HasAsyncMethodBuilderAttribute(returnType))
+            {
+                return _CustomTaskReturnTypes.GetOrAdd(returnType, ResolveAwaiterResultType);
+            }
+            if (HasAsyncMethodBuilderAttribute(methodInfo))
+            {
+                return ResolveAwaiterResultType(returnType);
+            }
+            return returnType;
+        }
+
+        private static bool HasAsyncMethodBuilderAttribute(MemberInfo member)
+        {
+            try
+            {
+                foreach (var attr in member.CustomAttributes)
+                {
+                    if (attr.AttributeType.FullName == AsyncMethodBuilderAttributeFullName)
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore reflection errors for non-standard custom attributes
+            }
+            return false;
+        }
+
+        private static Type ResolveAwaiterResultType(Type taskType)
+        {
+            try
+            {
+                var getAwaiter = taskType.GetMethod("GetAwaiter", BindingFlags.Instance | BindingFlags.Public, null, Type.EmptyTypes, null);
+                if (getAwaiter == null || getAwaiter.IsGenericMethod) return taskType;
+
+                var getResult = getAwaiter.ReturnType.GetMethod("GetResult", BindingFlags.Instance | BindingFlags.Public, null, Type.EmptyTypes, null);
+                if (getResult == null || getResult.IsGenericMethod) return taskType;
+
+                return getResult.ReturnType;
+            }
+            catch
+            {
+                return taskType;
             }
         }
 

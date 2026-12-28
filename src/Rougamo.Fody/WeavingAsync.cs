@@ -433,19 +433,21 @@ namespace Rougamo.Fody
                 if (mActualMethod.Result.IsValueType)
                 {
                     var vResultTask = tStateMachine.M_MoveNext.CreateVariable<TsAwaitable>(mActualMethod.Result);
+                    var mGetAwaiter = vResultTask.Value.MethodSimulate<TsAwaiter>(Constants.METHOD_GetAwaiter, true, x => IsParameterlessPublicInstanceMethod(x, Constants.METHOD_GetAwaiter));
                     callAssignAwaiter = [
                         // .resultTask = ActualMethod(...);
                         .. vResultTask.Assign(target => mActualMethod.Call(tStateMachine.M_MoveNext, tStateMachine.F_Parameters)),
                         // .awaiter = resultTask.GetAwaiter();
-                        .. vAwaiter.Assign(target => vResultTask.Value.M_GetAwaiter.Call(tStateMachine.M_MoveNext))
+                        .. vAwaiter.Assign(target => mGetAwaiter.Call(tStateMachine.M_MoveNext))
                     ];
                 }
                 else
                 {
+                    var mGetAwaiter = mActualMethod.Result.MethodSimulate<TsAwaiter>(Constants.METHOD_GetAwaiter, true, x => IsParameterlessPublicInstanceMethod(x, Constants.METHOD_GetAwaiter));
                     callAssignAwaiter = [
                         // .awaiter = ActualMethod(...).GetAwaiter();
                         .. mActualMethod.Call(tStateMachine.M_MoveNext, tStateMachine.F_Parameters),
-                        .. vAwaiter.Assign(target => mActualMethod.Result.M_GetAwaiter.Call(tStateMachine.M_MoveNext)),
+                        .. vAwaiter.Assign(target => mGetAwaiter.Call(tStateMachine.M_MoveNext)),
                     ];
                 }
                 return [
@@ -458,6 +460,8 @@ namespace Rougamo.Fody
 
         private IList<Instruction> AsyncIsAwaiterCompleted(IAsyncStateMachine tStateMachine, FieldSimulation<TsAwaiter> fAwaiter, VariableSimulation<TsAwaiter> vAwaiter, VariableSimulation vState, IAsyncContext context)
         {
+            var mAwaitOnCompleted = ResolveAwaitOnCompletedMethod(tStateMachine, vAwaiter);
+
             // .if (!awaiter.IsCompleted)
             return vAwaiter.Value.P_IsCompleted.IfNot(anchor => [
                 // .state = STATE;
@@ -466,25 +470,54 @@ namespace Rougamo.Fody
                 .. tStateMachine.F_State.Assign(context.State++),
                 // ._awaiter = awaiter;
                 .. fAwaiter.Assign(vAwaiter),
-                // ._builder.AwaitUnsafeOnCompleted(ref awaiter, ref this);
-                .. tStateMachine.FV_Builder.M_AwaitUnsafeOnCompleted.Call(tStateMachine.M_MoveNext, vAwaiter, tStateMachine),
+                // ._builder.AwaitUnsafeOnCompleted(ref awaiter, ref this); or AwaitOnCompleted(...)
+                .. mAwaitOnCompleted.Call(tStateMachine.M_MoveNext, vAwaiter, tStateMachine),
                 // .return;
                 Create(OpCodes.Leave, context.Ret)
             ]);
         }
 
+        private MethodSimulation ResolveAwaitOnCompletedMethod(IAsyncStateMachine tStateMachine, VariableSimulation<TsAwaiter> vAwaiter)
+        {
+            var builderSim = (TypeSimulation)tStateMachine.FV_Builder;
+            var awaiterTypeRef = vAwaiter.Type.Ref;
+            var implementsCritical = awaiterTypeRef.Implement(Constants.TYPE_ICriticalNotifyCompletion);
+            var implementsNotify = implementsCritical || awaiterTypeRef.Implement(Constants.TYPE_INotifyCompletion);
+
+            if (implementsCritical)
+            {
+                var unsafeMethod = builderSim.Def.GetMethod(true, x => x.Name == Constants.METHOD_AwaitUnsafeOnCompleted && x.IsPublic && !x.IsStatic && x.Parameters.Count == 2);
+                if (unsafeMethod != null)
+                {
+                    return builderSim.MethodSimulate(Constants.METHOD_AwaitUnsafeOnCompleted, true, x => x.Name == Constants.METHOD_AwaitUnsafeOnCompleted && x.IsPublic && !x.IsStatic && x.Parameters.Count == 2);
+                }
+            }
+
+            if (implementsNotify)
+            {
+                var safeMethod = builderSim.Def.GetMethod(true, x => x.Name == Constants.METHOD_AwaitOnCompleted && x.IsPublic && !x.IsStatic && x.Parameters.Count == 2);
+                if (safeMethod != null)
+                {
+                    return builderSim.MethodSimulate(Constants.METHOD_AwaitOnCompleted, true, x => x.Name == Constants.METHOD_AwaitOnCompleted && x.IsPublic && !x.IsStatic && x.Parameters.Count == 2);
+                }
+            }
+
+            throw new FodyWeavingException($"Unsupported custom async task/awaiter: awaiter '{awaiterTypeRef}' and builder '{builderSim.Ref}' do not provide a compatible AwaitUnsafeOnCompleted (ICriticalNotifyCompletion) or AwaitOnCompleted (INotifyCompletion) method.");
+        }
+
         private IList<Instruction> AsyncSaveResult(RouMethod rouMethod, TsAsyncStateMachine tStateMachine, VariableSimulation<TsAwaiter> vAwaiter)
         {
+            var mGetResult = vAwaiter.Value.MethodSimulate(Constants.METHOD_GetResult, true, x => IsParameterlessPublicInstanceMethod(x, Constants.METHOD_GetResult));
             IList<Instruction> getResultInsts;
             if (tStateMachine.F_Result == null)
             {
                 // .awaiter.GetResult();
-                getResultInsts = vAwaiter.Value.M_GetResult.Call(tStateMachine.M_MoveNext);
+                getResultInsts = mGetResult.Call(tStateMachine.M_MoveNext);
             }
             else
             {
                 // ._result = awaiter.GetResult();
-                getResultInsts = tStateMachine.F_Result.Assign(target => vAwaiter.Value.M_GetResult.Call(tStateMachine.M_MoveNext));
+                getResultInsts = tStateMachine.F_Result.Assign(target => mGetResult.Call(tStateMachine.M_MoveNext));
             }
             if (tStateMachine.F_Result == null || !rouMethod.Features.HasIntersection(Feature.OnSuccess | Feature.OnExit) || rouMethod.MethodContextOmits.Contains(Omit.ReturnValue))
             {
@@ -795,14 +828,26 @@ namespace Rougamo.Fody
         private TypeReference AsyncGetBuilderType(MethodDefinition methodDef, TypeDefinition? stateMachineDef)
         {
             var returnTypeRef = methodDef.ReturnType;
-            if (returnTypeRef.IsTask()) return _tAsyncTaskMethodBuilderRef;
-            if (returnTypeRef.IsGenericTask()) return GetGenericBuilderType(stateMachineDef, returnTypeRef, _tAsyncTaskMethodBuilder1Ref);
+            var builderAttribute = methodDef.CustomAttributes.SingleOrDefault(x => x.Is(Constants.TYPE_AsyncMethodBuilderAttribute));
+            if (builderAttribute == null)
+            {
+                if (returnTypeRef.IsTask()) return _tAsyncTaskMethodBuilderRef;
+                if (returnTypeRef.IsGenericTask()) return GetGenericBuilderType(stateMachineDef, returnTypeRef, _tAsyncTaskMethodBuilder1Ref);
 
-            var builderAttribute = methodDef.ReturnType.Resolve().CustomAttributes.Single(x => x.Is(Constants.TYPE_AsyncMethodBuilderAttribute));
+                builderAttribute = returnTypeRef.Resolve()?.CustomAttributes.SingleOrDefault(x => x.Is(Constants.TYPE_AsyncMethodBuilderAttribute))
+                    ?? throw new FodyWeavingException($"Cannot find AsyncMethodBuilderAttribute on method {methodDef} or return type {returnTypeRef}.", methodDef);
+            }
+
             var builderTypeRef = (TypeReference)builderAttribute.ConstructorArguments[0].Value;
             if (builderTypeRef is GenericInstanceType) return this.Import(builderTypeRef);
-            if (builderTypeRef is not TypeDefinition typeDef) throw new FodyWeavingException($"Unrecognized async method builder type {builderTypeRef}", methodDef);
+
+            var typeDef = builderTypeRef.Resolve() ?? throw new FodyWeavingException($"Unrecognized async method builder type {builderTypeRef}", methodDef);
             if (!typeDef.HasGenericParameters) return this.Import(typeDef);
+
+            if (returnTypeRef is not GenericInstanceType git || git.GenericArguments.Count != 1 || typeDef.GenericParameters.Count != 1)
+            {
+                throw new FodyWeavingException($"Unsupported custom async return type '{returnTypeRef}' with builder '{typeDef}': only non-generic or single-generic-parameter task-like types are supported.", methodDef);
+            }
 
             return GetGenericBuilderType(stateMachineDef, returnTypeRef, this.Import(typeDef));
 
@@ -827,10 +872,35 @@ namespace Rougamo.Fody
         private AsyncFields AsyncResolveFields(RouMethod rouMethod, TypeDefinition stateMachineTypeDef, AsyncContext context)
         {
             var asyncableTypeRef = rouMethod.MethodDef.ReturnType;
-            var awaiterTypeRef = asyncableTypeRef.GetMethod(Constants.METHOD_GetAwaiter, false).ReturnType;
-            awaiterTypeRef = stateMachineTypeDef.Import(asyncableTypeRef, awaiterTypeRef);
-            var resultTypeRef = awaiterTypeRef.GetMethod(Constants.METHOD_GetResult, false).ReturnType;
-            resultTypeRef = awaiterTypeRef.Import(resultTypeRef);
+            if (asyncableTypeRef is GenericInstanceType asyncableGit && asyncableGit.GenericArguments.Count > 1)
+            {
+                throw new FodyWeavingException($"Unsupported custom async return type '{asyncableTypeRef}': task-like types with multiple generic parameters are not supported.", rouMethod.MethodDef);
+            }
+
+            if (!TryResolveParameterlessPublicInstanceMethod(asyncableTypeRef, Constants.METHOD_GetAwaiter, out var getAwaiterDef) || getAwaiterDef == null)
+            {
+                throw new FodyWeavingException($"Cannot find a public parameterless instance GetAwaiter() method on '{asyncableTypeRef}'.", rouMethod.MethodDef);
+            }
+
+            var rawAwaiterTypeRef = getAwaiterDef.ReturnType;
+            if (asyncableTypeRef is not GenericInstanceType && rawAwaiterTypeRef is GenericInstanceType)
+            {
+                throw new FodyWeavingException($"Unsupported custom async return type '{asyncableTypeRef}': non-generic task-like types returning a generic awaiter '{rawAwaiterTypeRef}' are not supported.", rouMethod.MethodDef);
+            }
+
+            var awaiterTypeRef = stateMachineTypeDef.Import(asyncableTypeRef, rawAwaiterTypeRef);
+
+            if (!TryResolveParameterlessPublicInstanceMethod(awaiterTypeRef, Constants.METHOD_GetResult, out var getResultDef) || getResultDef == null)
+            {
+                throw new FodyWeavingException($"Unsupported custom awaiter '{awaiterTypeRef}' for '{asyncableTypeRef}': missing public parameterless GetResult() method.", rouMethod.MethodDef);
+            }
+
+            if (!TryResolvePublicInstanceProperty(awaiterTypeRef, Constants.PROP_IsCompleted, out var isCompletedProp) || isCompletedProp == null || !isCompletedProp.PropertyType.IsBool())
+            {
+                throw new FodyWeavingException($"Unsupported custom awaiter '{awaiterTypeRef}' for '{asyncableTypeRef}': missing public bool IsCompleted property.", rouMethod.MethodDef);
+            }
+
+            var resultTypeRef = awaiterTypeRef.Import(getResultDef.ReturnType);
 
             var mos = new FieldDefinition[rouMethod.Mos.Length];
             for (int i = 0; i < rouMethod.Mos.Length; i++)
