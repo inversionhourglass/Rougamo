@@ -324,26 +324,11 @@ namespace Rougamo.Fody
             // ._context.TargetType = typeof(TARGET_TYPE);
             instructions.AddRange(tStateMachine.F_MethodContext.Value.P_TargetType.Assign(new SystemType(rouMethod.MethodDef.DeclaringType, this)));
             // ._context.Method = methodof(TARGET_METHOD);
-            var systemMethodBase = new SystemMethodBase(rouMethod.MethodDef, stateMachineTypeDef, this);
-            if (rouMethod.MethodDef.HasGenericParameters)
-            {
-                // 织入 async/iterator 状态机时，对泛型方法使用的是已实例化 token（GenericInstanceMethod），
-                // 否则 Mono JIT 在 MoveNext 中会断言失败。这里在初始化时一次性转为泛型方法定义，
-                // 保持 MethodContext.Method 语义一致，同时避免 MethodContext.Method getter 的运行时开销。
-                instructions.AddRange(tStateMachine.F_MethodContext.Value.P_Method.Assign(_ => [
-                    .. systemMethodBase.Load(),
-                    Create(OpCodes.Castclass, _tMethodInfoRef),
-                    Create(OpCodes.Callvirt, _mMethodInfoGetGenericMethodDefinitionRef)
-                ]));
-            }
-            else
-            {
-                instructions.AddRange(tStateMachine.F_MethodContext.Value.P_Method.Assign(systemMethodBase));
-            }
+            instructions.AddRange(tStateMachine.F_MethodContext.Value.P_Method.Assign(new SystemMethodBase(rouMethod.MethodDef, stateMachineTypeDef, this)));
             // ._context.ClosedMethod = methodof(CLOSED_TARGET_METHOD);
             if (HasGenericContext(rouMethod.MethodDef) && !rouMethod.MethodContextOmits.Contains(Omit.ClosedMethod))
             {
-                instructions.AddRange(tStateMachine.F_MethodContext.Value.P_ClosedMethod.Assign(_ => LoadClosedMethodBase(rouMethod.MethodDef, stateMachineTypeDef)));
+                instructions.AddRange(tStateMachine.F_MethodContext.Value.P_ClosedMethod.Assign(new SystemMethodBase(rouMethod.MethodDef, stateMachineTypeDef, this, true)));
             }
             // ._context.SetTaskReturnType(typeof(RESULT_TYPE));
             if (customTaskReturnType != null)
