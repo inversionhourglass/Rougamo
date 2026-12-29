@@ -20,6 +20,7 @@ namespace Rougamo.Fody
         internal TypeReference _tIMoArrayRef;
         internal TypeReference _tMethodContextRef;
         internal TypeReference _tPoolRef;
+        internal TypeReference _tMethodInfoRef;
 
         internal MethodReference _ctorObjectRef;
         internal MethodReference _ctorDebuggerStepThroughRef;
@@ -34,6 +35,7 @@ namespace Rougamo.Fody
         internal MethodReference _mIAsyncStateMachineMoveNextRef;
         internal MethodReference _mIAsyncStateMachineSetStateMachineRef;
         internal MethodReference _mExceptionDispatchInfoThrowRef;
+        internal MethodReference _mMethodInfoGetGenericMethodDefinitionRef;
         internal MethodReference? _mAsyncHelpersAwaitTaskRef;
         internal MethodReference? _mAsyncHelpersAwaitGenericTaskRef;
         internal MethodReference? _mAsyncHelpersAwaitValueTaskRef;

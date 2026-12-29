@@ -8,7 +8,7 @@
 - [[#110](https://github.com/inversionhourglass/Rougamo/issues/110)] 新增对返回 `IEnumerator`、`IEnumerator<T>` 和 `IAsyncEnumerator<T>` 的迭代器方法的织入支持
 - [[#111](https://github.com/inversionhourglass/Rougamo/issues/111)][[#112](https://github.com/inversionhourglass/Rougamo/pull/112)] 完善自定义异步返回类型与 Unity 异步场景支持
   - 完善无 `GetAwaiter()` 异步方法判定，支持 Unity `UniTask`、`Awaitable` 以及类型/方法级 `[AsyncMethodBuilder]` 标记的自定义 task-like 类型，对不满足规范的自定义 builder 在编译期快速失败并提示
-  - 完善 `MethodContext.TaskReturnType` 对自定义 task-like 返回类型的解析，并修复泛型重载冲突与可卸载程序集场景下的缓存泄漏问题
+  - 编译期为自定义 task-like 异步方法预注入 `MethodContext.TaskReturnType`，在保持通用切面语义一致的同时避免常规返回类型承担运行时反射与缓存开销
 - [[#108](https://github.com/inversionhourglass/Rougamo/issues/108)][[#109](https://github.com/inversionhourglass/Rougamo/pull/109)][[#112](https://github.com/inversionhourglass/Rougamo/pull/112)] 完善对 Mono 运行时与 Unity 编译环境的兼容支持
   - 修复 Mono JIT 下 `async`/迭代器/异步迭代器状态机方法 token 引发的运行时断言崩溃问题，并保证 `MethodContext.Method` 返回泛型方法定义以维持语义一致
   - 改进类型转发（Type-Forwarded）类型解析与 Unity IL 编译器的兼容处理

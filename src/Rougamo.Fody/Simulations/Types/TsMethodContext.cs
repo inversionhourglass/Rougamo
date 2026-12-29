@@ -30,5 +30,7 @@ namespace Rougamo.Fody.Simulations.Types
         public PropertySimulation P_ExceptionHandled => PropertySimulate(Constants.PROP_ExceptionHandled, false);
 
         public MethodSimulation M_ResetForRetry => MethodSimulate(Constants.METHOD_ResetForRetry, false);
+
+        public MethodSimulation M_SetTaskReturnType => MethodSimulate(Constants.METHOD_SetTaskReturnType, false);
     }
 }

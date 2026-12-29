@@ -106,7 +106,8 @@ namespace Rougamo.Fody
                         // ._mo = new Mo1Attribute(..);
                         instructions.Add(StateMachineInitMos(rouMethod, tStateMachine, pooledItems));
                         // ._context = new MethodContext(..);
-                        instructions.Add(StateMachineInitMethodContext(rouMethod, tStateMachine, stateMachineTypeDef));
+                        var customTaskReturnType = rouMethod.IsStandardAsyncTaskOrValueTask ? null : tStateMachine.F_Result?.FieldDef.FieldType ?? _tVoidRef;
+                        instructions.Add(StateMachineInitMethodContext(rouMethod, tStateMachine, stateMachineTypeDef, customTaskReturnType));
                         // ._mo.OnEntry(_context); <--> _mo.OnEntryAsync(_context).GetAwaiter()...
                         instructions.Add(AsyncMosOn(rouMethod, tStateMachine, vMoValueTask, vMoAwaiter, vState, context, Feature.OnEntry, ForceSync.OnEntry, fMo => fMo.Value.M_OnEntry, fMo => fMo.Value.M_OnEntryAsync));
 
@@ -303,7 +304,7 @@ namespace Rougamo.Fody
             return instructions;
         }
 
-        private IList<Instruction> StateMachineInitMethodContext(RouMethod rouMethod, TsStateMachine tStateMachine, TypeDefinition stateMachineTypeDef)
+        private IList<Instruction> StateMachineInitMethodContext(RouMethod rouMethod, TsStateMachine tStateMachine, TypeDefinition stateMachineTypeDef, TypeReference? customTaskReturnType = null)
         {
             var instructions = new List<Instruction>();
 
@@ -323,7 +324,27 @@ namespace Rougamo.Fody
             // ._context.TargetType = typeof(TARGET_TYPE);
             instructions.AddRange(tStateMachine.F_MethodContext.Value.P_TargetType.Assign(new SystemType(rouMethod.MethodDef.DeclaringType, this)));
             // ._context.Method = methodof(TARGET_METHOD);
-            instructions.AddRange(tStateMachine.F_MethodContext.Value.P_Method.Assign(new SystemMethodBase(rouMethod.MethodDef, stateMachineTypeDef, this)));
+            var systemMethodBase = new SystemMethodBase(rouMethod.MethodDef, stateMachineTypeDef, this);
+            if (rouMethod.MethodDef.HasGenericParameters)
+            {
+                // 织入 async/iterator 状态机时，对泛型方法使用的是已实例化 token（GenericInstanceMethod），
+                // 否则 Mono JIT 在 MoveNext 中会断言失败。这里在初始化时一次性转为泛型方法定义，
+                // 保持 MethodContext.Method 语义一致，同时避免 MethodContext.Method getter 的运行时开销。
+                instructions.AddRange(tStateMachine.F_MethodContext.Value.P_Method.Assign(_ => [
+                    .. systemMethodBase.Load(),
+                    Create(OpCodes.Castclass, _tMethodInfoRef),
+                    Create(OpCodes.Callvirt, _mMethodInfoGetGenericMethodDefinitionRef)
+                ]));
+            }
+            else
+            {
+                instructions.AddRange(tStateMachine.F_MethodContext.Value.P_Method.Assign(systemMethodBase));
+            }
+            // ._context.SetTaskReturnType(typeof(RESULT_TYPE));
+            if (customTaskReturnType != null)
+            {
+                instructions.AddRange(tStateMachine.F_MethodContext.Value.M_SetTaskReturnType.Call(tStateMachine.M_MoveNext, new SystemType(customTaskReturnType, this)));
+            }
             // ._context.Arguments = new object[] { ... };
             if (!rouMethod.MethodContextOmits.Contains(Omit.Arguments))
             {

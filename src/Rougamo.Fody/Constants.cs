@@ -71,6 +71,8 @@
         public const string METHOD_Get = "Get";
         public const string METHOD_Return = "Return";
         public const string METHOD_ResetForRetry = "ResetForRetry";
+        public const string METHOD_SetTaskReturnType = "SetTaskReturnType";
+        public const string METHOD_GetGenericMethodDefinition = "GetGenericMethodDefinition";
         public const string METHOD_AwaitOnCompleted = "AwaitOnCompleted";
     }
 }

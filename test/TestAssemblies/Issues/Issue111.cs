@@ -38,6 +38,14 @@ public class Issue111
     }
 
     [_111_Meta]
+    public async SimUniTask<T> GenericUniTaskValueAsync<T>(List<string> logs, T value)
+    {
+        await Task.Yield();
+        logs.Add("Body");
+        return value;
+    }
+
+    [_111_Meta]
     public SimUniTask<string> UniTaskWrapperAsync(List<string> logs)
     {
         logs.Add("Wrapper");

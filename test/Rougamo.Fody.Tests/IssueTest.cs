@@ -452,6 +452,11 @@ public class IssueTest
         Assert.Equal(["OnEntry:True:Int32", "Body", "OnSuccess:42", "OnExit"], logs);
         logs.Clear();
 
+        var genericUniVal = await (Task<int>)instance.GenericUniTaskValueAsync(logs, 99).AsTask();
+        Assert.Equal(99, genericUniVal);
+        Assert.Equal(["OnEntry:True:Int32", "Body", "OnSuccess:99", "OnExit"], logs);
+        logs.Clear();
+
         var uniWrap = await (Task<string>)instance.UniTaskWrapperAsync(logs).AsTask();
         Assert.Equal("wrapped", uniWrap);
         Assert.Equal(["OnEntry:True:String", "Wrapper", "OnSuccess:wrapped", "OnExit"], logs);

@@ -2,9 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Linq;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
 namespace Rougamo.Context
@@ -14,13 +12,8 @@ namespace Rougamo.Context
     /// </summary>
     public class MethodContext : IResettable
     {
-        private const string AsyncMethodBuilderAttributeFullName = "System.Runtime.CompilerServices.AsyncMethodBuilderAttribute";
-        private static readonly ConditionalWeakTable<Type, Type> _CustomTaskReturnTypes = new();
-        private static readonly ConditionalWeakTable<Type, Type>.CreateValueCallback _ResolveAwaiterResultTypeCallback = ResolveAwaiterResultType;
-
         private Type? _taskReturnType;
         private IDictionary? _datas;
-        private MethodBase _method = null!;
 
         /// <summary>
         /// User-defined state data.
@@ -48,22 +41,7 @@ namespace Rougamo.Context
         /// Current method information.
         /// </summary>
 #pragma warning disable CS8618 // Non-nullable field must contain a non-null value when exiting constructor. Consider adding the 'required' modifier or declaring as nullable.
-        public MethodBase Method
-        {
-            get
-            {
-                // 织入 async/iterator 状态机时，对泛型方法使用的是已实例化 token（GenericInstanceMethod），
-                // 否则 Mono JIT 在 MoveNext 中会断言失败。但 MethodBase.Name 对构造后的泛型方法
-                // 不会包含反引号（如 GenericEnumerator 而非 GenericEnumerator`1），为保证语义一致，
-                // 这里统一返回泛型方法定义。
-                if (_method is MethodInfo methodInfo && methodInfo.IsGenericMethod && !methodInfo.IsGenericMethodDefinition)
-                {
-                    return methodInfo.GetGenericMethodDefinition();
-                }
-                return _method;
-            }
-            set => _method = value;
-        }
+        public MethodBase Method { get; set; }
 #pragma warning restore CS8618 // Non-nullable field must contain a non-null value when exiting constructor. Consider adding the 'required' modifier or declaring as nullable.
 
         /// <summary>
@@ -83,7 +61,8 @@ namespace Rougamo.Context
 
         /// <summary>
         /// Get void if the method's return type is <see cref="Task"/> or <see cref="ValueTask"/>;
-        /// get the first generic argument type if the method's return type is <see cref="Task{TResult}"/> or <see cref="ValueTask{TResult}"/>
+        /// get the first generic argument type if the method's return type is <see cref="Task{TResult}"/> or <see cref="ValueTask{TResult}"/>;
+        /// for woven custom task-like async methods, returns the compile-time resolved awaiter result type.
         /// </summary>
         public Type? TaskReturnType
         {
@@ -103,14 +82,6 @@ namespace Rougamo.Context
                         {
                             returnType = returnType.GenericTypeArguments[0];
                         }
-                        else
-                        {
-                            returnType = ResolveCustomTaskReturnType(methodInfo, returnType);
-                        }
-                    }
-                    else if (returnType != typeof(void))
-                    {
-                        returnType = ResolveCustomTaskReturnType(methodInfo, returnType);
                     }
                     _taskReturnType = returnType;
                 }
@@ -118,93 +89,13 @@ namespace Rougamo.Context
             }
         }
 
-        private static Type ResolveCustomTaskReturnType(MethodInfo methodInfo, Type returnType)
+        /// <summary>
+        /// Set the compile-time resolved task return type for custom task-like async methods.
+        /// </summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public void SetTaskReturnType(Type taskReturnType)
         {
-            if (HasAsyncMethodBuilderAttribute(returnType))
-            {
-                return _CustomTaskReturnTypes.GetValue(returnType, _ResolveAwaiterResultTypeCallback);
-            }
-            if (HasAsyncMethodBuilderAttribute(methodInfo))
-            {
-                return ResolveAwaiterResultType(returnType);
-            }
-            return returnType;
-        }
-
-        private static bool HasAsyncMethodBuilderAttribute(MemberInfo member)
-        {
-            try
-            {
-                foreach (var attr in member.CustomAttributes)
-                {
-                    if (attr.AttributeType.FullName == AsyncMethodBuilderAttributeFullName)
-                    {
-                        return true;
-                    }
-                }
-            }
-            catch
-            {
-                // Ignore reflection errors for non-standard custom attributes
-            }
-            return false;
-        }
-
-        private static Type ResolveAwaiterResultType(Type taskType)
-        {
-            try
-            {
-                var getAwaiter = FindParameterlessPublicInstanceMethod(taskType, "GetAwaiter");
-                if (getAwaiter == null) return taskType;
-
-                var getResult = FindParameterlessPublicInstanceMethod(getAwaiter.ReturnType, "GetResult");
-                if (getResult == null) return taskType;
-
-                return getResult.ReturnType;
-            }
-            catch
-            {
-                return taskType;
-            }
-        }
-
-        private static MethodInfo? FindParameterlessPublicInstanceMethod(Type type, string methodName)
-        {
-            if (type.IsInterface)
-            {
-                var direct = FindDeclaredParameterlessPublicInstanceMethod(type, methodName);
-                if (direct != null) return direct;
-
-                foreach (var itf in type.GetInterfaces())
-                {
-                    var found = FindDeclaredParameterlessPublicInstanceMethod(itf, methodName);
-                    if (found != null) return found;
-                }
-                return null;
-            }
-
-            var current = type;
-            while (current != null && current != typeof(object))
-            {
-                var found = FindDeclaredParameterlessPublicInstanceMethod(current, methodName);
-                if (found != null) return found;
-
-                current = current.BaseType;
-            }
-
-            return null;
-        }
-
-        private static MethodInfo? FindDeclaredParameterlessPublicInstanceMethod(Type type, string methodName)
-        {
-            foreach (var method in type.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly))
-            {
-                if (method.Name == methodName && !method.IsGenericMethod && method.GetParameters().Length == 0)
-                {
-                    return method;
-                }
-            }
-            return null;
+            _taskReturnType = taskReturnType;
         }
 
         /// <summary>

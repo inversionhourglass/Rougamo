@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
@@ -24,6 +25,7 @@ namespace Rougamo.Fody
             _tAsyncTaskMethodBuilder1Ref = FindAndImportType(typeof(AsyncTaskMethodBuilder<>).FullName);
             _tObjectArrayRef = new ArrayType(_tObjectRef);
             _tPoolRef = FindAndImportType(Constants.TYPE_RougamoPool);
+            _tMethodInfoRef = FindAndImportType(typeof(MethodInfo).FullName);
 
             var typeDebuggerStepThroughAttributeRef = FindAndImportType(typeof(DebuggerStepThroughAttribute).FullName);
             var typeAsyncStateMachineAttributeRef = FindAndImportType(typeof(AsyncStateMachineAttribute).FullName);
@@ -66,6 +68,7 @@ namespace Rougamo.Fody
             _mExceptionDispatchInfoThrowRef = typeExceptionDispatchInfoDef.GetMethod(false, x => x.Parameters.Count == 0 && x.Name == Constants.METHOD_Throw)!.ImportInto(this);
             _mIAsyncStateMachineMoveNextRef = _tIAsyncStateMachineRef.GetMethod(Constants.METHOD_MoveNext, false)!.ImportInto(this);
             _mIAsyncStateMachineSetStateMachineRef = _tIAsyncStateMachineRef.GetMethod(Constants.METHOD_SetStateMachine, false)!.ImportInto(this);
+            _mMethodInfoGetGenericMethodDefinitionRef = _tMethodInfoRef.GetMethod(Constants.METHOD_GetGenericMethodDefinition, false)!.ImportInto(this);
 
             var iteratorStateMachineAttributeCtorRef = typeIteratorStateMachineAttributeRef.GetMethod(false, x => x.IsConstructor && !x.IsStatic && x.Parameters.Single().ParameterType.Is(Constants.TYPE_Type))!.ImportInto(this);
 

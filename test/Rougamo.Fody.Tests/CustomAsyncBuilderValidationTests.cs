@@ -236,11 +236,13 @@ public class CustomAsyncBuilderValidationTests
             {
                 Method = entryType.GetMethod("RunAsync")!
             };
+            // Compile-time weaving injects TaskReturnType via SetTaskReturnType;
+            // MethodContext holds no static cache and TryReset clears the per-call reference.
+            ctx.SetTaskReturnType(typeof(void));
             Assert.Equal(typeof(void), ctx.TaskReturnType);
             Assert.False(ctx.HasReturnValue);
             ctx.TryReset();
 
-            // Key == Value (self-referencing ephemeron entry) must also unload cleanly
             ctx.Method = entryType.GetMethod("FireAndForgetAsync")!;
             Assert.Equal("PluginNoAwaiterTask", ctx.TaskReturnType?.Name);
             Assert.True(ctx.HasReturnValue);
