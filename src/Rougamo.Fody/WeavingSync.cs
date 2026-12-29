@@ -197,6 +197,11 @@ namespace Rougamo.Fody
             instructions.AddRange(vContext.Value.P_TargetType.Assign(new SystemType(rouMethod.MethodDef.DeclaringType, this)));
             // .context.Method = methodof(TARGET_METHOD);
             instructions.AddRange(vContext.Value.P_Method.Assign(new SystemMethodBase(rouMethod.MethodDef, null, this)));
+            // .context.ClosedMethod = methodof(CLOSED_TARGET_METHOD);
+            if (HasGenericContext(rouMethod.MethodDef) && !rouMethod.MethodContextOmits.Contains(Omit.ClosedMethod))
+            {
+                instructions.AddRange(vContext.Value.P_ClosedMethod.Assign(_ => LoadClosedMethodBase(rouMethod.MethodDef, null)));
+            }
             // .context.Arguments = new object[] { ... };
             if (!rouMethod.MethodContextOmits.Contains(Omit.Arguments))
             {

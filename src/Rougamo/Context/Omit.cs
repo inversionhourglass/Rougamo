@@ -29,8 +29,12 @@ namespace Rougamo.Context
         /// </summary>
         ReturnValue = 0x4,
         /// <summary>
+        /// Omit MethodContext.ClosedMethod property
+        /// </summary>
+        ClosedMethod = 0x8,
+        /// <summary>
         /// Omit all
         /// </summary>
-        All = Mos | Arguments | ReturnValue
+        All = Mos | Arguments | ReturnValue | ClosedMethod
     }
 }

@@ -15,6 +15,8 @@ namespace Rougamo.Fody.Simulations.Types
 
         public PropertySimulation P_Method => PropertySimulate(Constants.PROP_Method, false);
 
+        public PropertySimulation P_ClosedMethod => PropertySimulate(Constants.PROP_ClosedMethod, false);
+
         public PropertySimulation P_ReturnValueReplaced => PropertySimulate(Constants.PROP_ReturnValueReplaced, false);
 
         public PropertySimulation P_ReturnValue => PropertySimulate(Constants.PROP_ReturnValue, false);

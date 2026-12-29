@@ -340,6 +340,11 @@ namespace Rougamo.Fody
             {
                 instructions.AddRange(tStateMachine.F_MethodContext.Value.P_Method.Assign(systemMethodBase));
             }
+            // ._context.ClosedMethod = methodof(CLOSED_TARGET_METHOD);
+            if (HasGenericContext(rouMethod.MethodDef) && !rouMethod.MethodContextOmits.Contains(Omit.ClosedMethod))
+            {
+                instructions.AddRange(tStateMachine.F_MethodContext.Value.P_ClosedMethod.Assign(_ => LoadClosedMethodBase(rouMethod.MethodDef, stateMachineTypeDef)));
+            }
             // ._context.SetTaskReturnType(typeof(RESULT_TYPE));
             if (customTaskReturnType != null)
             {

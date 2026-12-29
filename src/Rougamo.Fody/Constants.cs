@@ -46,6 +46,7 @@
         public const string PROP_Target = "Target";
         public const string PROP_TargetType = "TargetType";
         public const string PROP_Method = "Method";
+        public const string PROP_ClosedMethod = "ClosedMethod";
         public const string PROP_Mos = "Mos";
         public const string PROP_MethodContext = "MethodContext";
         public const string PROP_IFlexibleOrderable_Order = "Rougamo.Flexibility.IFlexibleOrderable.Order";

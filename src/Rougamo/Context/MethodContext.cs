@@ -14,6 +14,7 @@ namespace Rougamo.Context
     {
         private Type? _taskReturnType;
         private IDictionary? _datas;
+        private MethodBase? _closedMethod;
 
         /// <summary>
         /// User-defined state data.
@@ -43,6 +44,17 @@ namespace Rougamo.Context
 #pragma warning disable CS8618 // Non-nullable field must contain a non-null value when exiting constructor. Consider adding the 'required' modifier or declaring as nullable.
         public MethodBase Method { get; set; }
 #pragma warning restore CS8618 // Non-nullable field must contain a non-null value when exiting constructor. Consider adding the 'required' modifier or declaring as nullable.
+
+        /// <summary>
+        /// The closed (constructed) generic method information for the current invocation.
+        /// Returns <see cref="Method"/> when neither the declaring type nor the method is generic,
+        /// or when <see cref="Omit.ClosedMethod"/> is enabled.
+        /// </summary>
+        public MethodBase ClosedMethod
+        {
+            get => _closedMethod ?? Method;
+            set => _closedMethod = value;
+        }
 
         /// <summary>
         /// Arguments of current method.
@@ -190,6 +202,7 @@ namespace Rougamo.Context
         public bool TryReset()
         {
             _taskReturnType = null;
+            _closedMethod = null;
             _datas = null;
             Mos = [];
             Target = null;

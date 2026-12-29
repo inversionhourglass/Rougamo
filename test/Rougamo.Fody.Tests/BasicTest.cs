@@ -793,5 +793,164 @@ namespace Rougamo.Fody.Tests
             Assert.Equal(pIn.ToString(), str);
             Assert.Equal(["OnEntry", "OnSuccess", "OnExit"], logs);
         }
+
+        [Fact]
+        public async Task ClosedMethodTest()
+        {
+            var records = new List<System.Reflection.MethodBase[]>();
+            var instance = Assembly.GetInstance(nameof(ClosedMethodUseCase));
+
+            // 1. Non-generic class + non-generic method: ClosedMethod falls back to Method
+            Assert.Equal(1, (int)instance.NonGenericSync(records));
+            Assert.Single(records);
+            Assert.Same(records[0][0], records[0][1]);
+            records.Clear();
+
+            Assert.Equal(1, await (Task<int>)instance.NonGenericAsync(records));
+            Assert.Single(records);
+            Assert.Same(records[0][0], records[0][1]);
+            records.Clear();
+
+            // 2. Non-generic class + generic method across sync / async / ValueTask / iterator / async-iterator
+            Assert.Equal(42, (int)instance.GenericSync<int>(records, 42));
+            AssertClosedMethod(records, expectedMethodArgs: [typeof(int)], expectedReturnType: typeof(int));
+
+            Assert.Equal("hi", await (Task<string>)instance.GenericAsync<string>(records, "hi"));
+            AssertClosedMethod(records, expectedMethodArgs: [typeof(string)], expectedReturnType: typeof(Task<string>));
+
+            Assert.Equal(7L, await (ValueTask<long>)instance.GenericValueAsync<long>(records, 7L));
+            AssertClosedMethod(records, expectedMethodArgs: [typeof(long)], expectedReturnType: typeof(ValueTask<long>));
+
+            Assert.Equal([3], ((IEnumerable<int>)instance.GenericIterator<int>(records, 3)).ToArray());
+            AssertClosedMethod(records, expectedMethodArgs: [typeof(int)], expectedReturnType: typeof(IEnumerable<int>));
+
+            var asyncIterItems = new List<string>();
+            await foreach (var item in (IAsyncEnumerable<string>)instance.GenericAsyncIterator<string>(records, "ai")) asyncIterItems.Add(item);
+            Assert.Equal(["ai"], asyncIterItems);
+            AssertClosedMethod(records, expectedMethodArgs: [typeof(string)], expectedReturnType: typeof(IAsyncEnumerable<string>));
+
+            // 3. Omit.ClosedMethod and Omit.All skip weaving ClosedMethod and fall back to Method
+            Assert.Equal(10, (int)instance.GenericSyncOmit<int>(records, 10));
+            Assert.Single(records);
+            Assert.Same(records[0][0], records[0][1]);
+            Assert.True(records[0][1].IsGenericMethodDefinition);
+            records.Clear();
+
+            Assert.Equal("omit", await (Task<string>)instance.GenericAsyncOmit<string>(records, "omit"));
+            Assert.Single(records);
+            Assert.Same(records[0][0], records[0][1]);
+            Assert.True(records[0][1].IsGenericMethodDefinition);
+            records.Clear();
+
+            Assert.Equal(99, (int)instance.GenericSyncOmitAll<int>(99));
+            var omitAllAttrType = Assembly.GetType("BasicUsage.Attributes.OmitAllClosedMethodRecordAttribute")!;
+            var omitAllRecord = (System.Reflection.MethodBase[])omitAllAttrType.GetProperty("LastRecord")!.GetValue(null)!;
+            Assert.Same(omitAllRecord[0], omitAllRecord[1]);
+            Assert.True(omitAllRecord[1].IsGenericMethodDefinition);
+
+            // 4. Generic class + constructor / non-generic / double-generic across sync / async / iterator / async-iterator
+            var box = Assembly.GetInstance("ClosedMethodGenericBox`1", false, t => t.MakeGenericType(typeof(string)), [records, "seed"]);
+            Assert.Single(records);
+            Assert.True(records[0][0].DeclaringType!.IsGenericTypeDefinition);
+            Assert.False(records[0][1].DeclaringType!.IsGenericTypeDefinition);
+            Assert.Equal([typeof(string)], records[0][1].DeclaringType!.GenericTypeArguments);
+            records.Clear();
+
+            Assert.Equal("s", (string)box.Sync(records, "s"));
+            AssertClosedMethod(records, expectedDeclaringArgs: [typeof(string)], expectedReturnType: typeof(string));
+
+            Assert.Equal("a", await (Task<string>)box.Async(records, "a"));
+            AssertClosedMethod(records, expectedDeclaringArgs: [typeof(string)], expectedReturnType: typeof(Task<string>));
+
+            Assert.Equal(["i"], ((IEnumerable<string>)box.Iterator(records, "i")).ToArray());
+            AssertClosedMethod(records, expectedDeclaringArgs: [typeof(string)], expectedReturnType: typeof(IEnumerable<string>));
+
+            var boxAsyncItems = new List<string>();
+            await foreach (var item in (IAsyncEnumerable<string>)box.AsyncIterator(records, "ai")) boxAsyncItems.Add(item);
+            Assert.Equal(["ai"], boxAsyncItems);
+            AssertClosedMethod(records, expectedDeclaringArgs: [typeof(string)], expectedReturnType: typeof(IAsyncEnumerable<string>));
+
+            var kv1 = (KeyValuePair<string, int>)box.DoubleGenericSync<int>(records, "k", 1);
+            Assert.Equal("k", kv1.Key);
+            Assert.Equal(1, kv1.Value);
+            AssertClosedMethod(records, expectedDeclaringArgs: [typeof(string)], expectedMethodArgs: [typeof(int)], expectedReturnType: typeof(KeyValuePair<string, int>));
+
+            var kv2 = await (Task<KeyValuePair<string, long>>)box.DoubleGenericAsync<long>(records, "k2", 2L);
+            Assert.Equal("k2", kv2.Key);
+            Assert.Equal(2L, kv2.Value);
+            AssertClosedMethod(records, expectedDeclaringArgs: [typeof(string)], expectedMethodArgs: [typeof(long)], expectedReturnType: typeof(Task<KeyValuePair<string, long>>));
+
+            Assert.Equal([5], ((IEnumerable<int>)box.DoubleGenericIterator<int>(records, 5)).ToArray());
+            AssertClosedMethod(records, expectedDeclaringArgs: [typeof(string)], expectedMethodArgs: [typeof(int)], expectedReturnType: typeof(IEnumerable<int>));
+
+            var boxDoubleAsyncItems = new List<int>();
+            await foreach (var item in (IAsyncEnumerable<int>)box.DoubleGenericAsyncIterator<int>(records, 6)) boxDoubleAsyncItems.Add(item);
+            Assert.Equal([6], boxDoubleAsyncItems);
+            AssertClosedMethod(records, expectedDeclaringArgs: [typeof(string)], expectedMethodArgs: [typeof(int)], expectedReturnType: typeof(IAsyncEnumerable<int>));
+
+            Assert.Equal("o", (string)box.SyncOmit(records, "o"));
+            Assert.Single(records);
+            Assert.Same(records[0][0], records[0][1]);
+            Assert.True(records[0][1].DeclaringType!.IsGenericTypeDefinition);
+            records.Clear();
+
+            // 5. Nested generic class + generic method (sync & async)
+            var nested = Assembly.GetInstance("ClosedMethodGenericBox`1+Inner`1", false, t => t.MakeGenericType(typeof(string), typeof(int)));
+            Assert.True((bool)nested.NestedSync<bool>(records, "a", 1, true));
+            AssertClosedMethod(records, expectedDeclaringArgs: [typeof(string), typeof(int)], expectedMethodArgs: [typeof(bool)], expectedReturnType: typeof(bool));
+
+            Assert.Equal(3.5, await (Task<double>)nested.NestedAsync<double>(records, "a", 1, 3.5));
+            AssertClosedMethod(records, expectedDeclaringArgs: [typeof(string), typeof(int)], expectedMethodArgs: [typeof(double)], expectedReturnType: typeof(Task<double>));
+
+            // 6. Generic struct (static sync & instance async, single & double generic)
+            var gsType = Assembly.GetType("BasicUsage.ClosedMethodGenericStruct`1")!.MakeGenericType(typeof(int));
+            var gsStatic = Assembly.GetStaticInstance("ClosedMethodGenericStruct`1", false, t => t.MakeGenericType(typeof(int)));
+            Assert.Equal(11, (int)gsStatic.StaticSync(records, 11));
+            AssertClosedMethod(records, expectedDeclaringArgs: [typeof(int)], expectedReturnType: typeof(int));
+
+            var staticDoubleResult = (string)gsType.GetMethod("StaticDoubleGenericSync")!.MakeGenericMethod(typeof(string)).Invoke(null, [records, "st"])!;
+            Assert.Equal("st", staticDoubleResult);
+            AssertClosedMethod(records, expectedDeclaringArgs: [typeof(int)], expectedMethodArgs: [typeof(string)], expectedReturnType: typeof(string));
+
+            var gs = Assembly.GetInstance("ClosedMethodGenericStruct`1", false, t => t.MakeGenericType(typeof(int)));
+            Assert.Equal(12, await (Task<int>)gs.Async(records, 12));
+            AssertClosedMethod(records, expectedDeclaringArgs: [typeof(int)], expectedReturnType: typeof(Task<int>));
+
+            Assert.Equal("sta", await (Task<string>)gs.DoubleGenericAsync<string>(records, "sta"));
+            AssertClosedMethod(records, expectedDeclaringArgs: [typeof(int)], expectedMethodArgs: [typeof(string)], expectedReturnType: typeof(Task<string>));
+        }
+
+        private static void AssertClosedMethod(
+            List<System.Reflection.MethodBase[]> records,
+            Type[] expectedDeclaringArgs = null,
+            Type[] expectedMethodArgs = null,
+            Type expectedReturnType = null)
+        {
+            Assert.Single(records);
+            var open = records[0][0];
+            var closed = records[0][1];
+            records.Clear();
+
+            if (expectedDeclaringArgs != null)
+            {
+                Assert.True(open.DeclaringType!.IsGenericTypeDefinition);
+                Assert.False(closed.DeclaringType!.IsGenericTypeDefinition);
+                Assert.Equal(expectedDeclaringArgs, closed.DeclaringType!.GenericTypeArguments);
+            }
+
+            if (expectedMethodArgs != null)
+            {
+                Assert.True(open.IsGenericMethodDefinition);
+                Assert.False(closed.IsGenericMethodDefinition);
+                Assert.True(closed.IsGenericMethod);
+                Assert.Equal(expectedMethodArgs, closed.GetGenericArguments());
+            }
+
+            if (expectedReturnType != null)
+            {
+                var closedMi = Assert.IsAssignableFrom<System.Reflection.MethodInfo>(closed);
+                Assert.Equal(expectedReturnType, closedMi.ReturnType);
+            }
+        }
     }
 }
