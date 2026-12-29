@@ -204,4 +204,40 @@
   <data name="LifetimeStructUnsupportedDescription" xml:space="preserve">
     <value>只有类支持设置生命周期</value>
   </data>
+  <data name="MethodContextReadonlyPropertyTitle" xml:space="preserve">
+    <value>不要直接为框架管理的 MethodContext 属性赋值</value>
+  </data>
+  <data name="MethodContextReadonlyPropertyMessage" xml:space="preserve">
+    <value>不要直接为 MethodContext.{0} 赋值，该属性由 Rougamo 织入代码负责初始化</value>
+  </data>
+  <data name="MethodContextReadonlyPropertyDescription" xml:space="preserve">
+    <value>MethodContext 的元数据属性（Mos、Target、TargetType、Method、ClosedMethod、Arguments）由 Rougamo 织入代码填充，不应在切面代码中直接重新赋值。</value>
+  </data>
+  <data name="MethodContextDirectSetReturnValueTitle" xml:space="preserve">
+    <value>不要直接修改 MethodContext.ReturnValue</value>
+  </data>
+  <data name="MethodContextDirectSetReturnValueMessage" xml:space="preserve">
+    <value>不要直接为 MethodContext.ReturnValue 赋值，请改为调用 ReplaceReturnValue 或 HandledException</value>
+  </data>
+  <data name="MethodContextDirectSetReturnValueDescription" xml:space="preserve">
+    <value>直接赋值 MethodContext.ReturnValue 不会设置 ReturnValueReplaced 标记，在织入代码中不会生效，请使用 ReplaceReturnValue 或 HandledException。</value>
+  </data>
+  <data name="MethodContextDirectSetExceptionTitle" xml:space="preserve">
+    <value>不要直接修改 MethodContext.Exception</value>
+  </data>
+  <data name="MethodContextDirectSetExceptionMessage" xml:space="preserve">
+    <value>不要直接为 MethodContext.Exception 赋值，请改为调用 HandledException</value>
+  </data>
+  <data name="MethodContextDirectSetExceptionDescription" xml:space="preserve">
+    <value>直接赋值 MethodContext.Exception 不会设置 ExceptionHandled 标记，无法在织入代码中处理异常，请使用 HandledException。</value>
+  </data>
+  <data name="MethodContextInternalMethodTitle" xml:space="preserve">
+    <value>不要直接调用 MethodContext 的织入内部方法</value>
+  </data>
+  <data name="MethodContextInternalMethodMessage" xml:space="preserve">
+    <value>不要直接调用 MethodContext.{0}，该方法仅供 Rougamo 编译期织入使用</value>
+  </data>
+  <data name="MethodContextInternalMethodDescription" xml:space="preserve">
+    <value>SetTaskReturnType、ResetForRetry 等方法仅供 Rougamo 编译期织入调用，不应在业务或切面代码中直接调用。</value>
+  </data>
 </root>

@@ -204,4 +204,40 @@
   <data name="LifetimeStructUnsupportedDescription" xml:space="preserve">
     <value>Only classes support lifetime settings.</value>
   </data>
+  <data name="MethodContextReadonlyPropertyTitle" xml:space="preserve">
+    <value>Do not assign framework-managed MethodContext properties directly</value>
+  </data>
+  <data name="MethodContextReadonlyPropertyMessage" xml:space="preserve">
+    <value>Do not assign MethodContext.{0} directly; this property is populated by Rougamo weaving</value>
+  </data>
+  <data name="MethodContextReadonlyPropertyDescription" xml:space="preserve">
+    <value>MethodContext metadata properties (Mos, Target, TargetType, Method, ClosedMethod, Arguments) are populated by Rougamo weaving and should not be reassigned directly in aspect code.</value>
+  </data>
+  <data name="MethodContextDirectSetReturnValueTitle" xml:space="preserve">
+    <value>Do not assign MethodContext.ReturnValue directly</value>
+  </data>
+  <data name="MethodContextDirectSetReturnValueMessage" xml:space="preserve">
+    <value>Do not assign MethodContext.ReturnValue directly; call ReplaceReturnValue or HandledException instead</value>
+  </data>
+  <data name="MethodContextDirectSetReturnValueDescription" xml:space="preserve">
+    <value>Directly assigning MethodContext.ReturnValue will not mark ReturnValueReplaced as true and will not take effect in woven code. Use ReplaceReturnValue or HandledException instead.</value>
+  </data>
+  <data name="MethodContextDirectSetExceptionTitle" xml:space="preserve">
+    <value>Do not assign MethodContext.Exception directly</value>
+  </data>
+  <data name="MethodContextDirectSetExceptionMessage" xml:space="preserve">
+    <value>Do not assign MethodContext.Exception directly; call HandledException instead</value>
+  </data>
+  <data name="MethodContextDirectSetExceptionDescription" xml:space="preserve">
+    <value>Directly assigning MethodContext.Exception will not mark ExceptionHandled as true and will not handle the exception in woven code. Use HandledException instead.</value>
+  </data>
+  <data name="MethodContextInternalMethodTitle" xml:space="preserve">
+    <value>Do not call internal Rougamo weaving methods on MethodContext</value>
+  </data>
+  <data name="MethodContextInternalMethodMessage" xml:space="preserve">
+    <value>Do not call MethodContext.{0} directly; this method is reserved for Rougamo weaving</value>
+  </data>
+  <data name="MethodContextInternalMethodDescription" xml:space="preserve">
+    <value>Methods such as SetTaskReturnType and ResetForRetry are reserved for Rougamo compile-time weaving and should not be invoked directly in user code.</value>
+  </data>
 </root>

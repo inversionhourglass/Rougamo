@@ -320,5 +320,77 @@ namespace Rougamo.Analyzers {
                 return ResourceManager.GetString("V4t5PatternRuleTitle", resourceCulture);
             }
         }
+
+        internal static string MethodContextReadonlyPropertyTitle {
+            get {
+                return ResourceManager.GetString("MethodContextReadonlyPropertyTitle", resourceCulture);
+            }
+        }
+
+        internal static string MethodContextReadonlyPropertyMessage {
+            get {
+                return ResourceManager.GetString("MethodContextReadonlyPropertyMessage", resourceCulture);
+            }
+        }
+
+        internal static string MethodContextReadonlyPropertyDescription {
+            get {
+                return ResourceManager.GetString("MethodContextReadonlyPropertyDescription", resourceCulture);
+            }
+        }
+
+        internal static string MethodContextDirectSetReturnValueTitle {
+            get {
+                return ResourceManager.GetString("MethodContextDirectSetReturnValueTitle", resourceCulture);
+            }
+        }
+
+        internal static string MethodContextDirectSetReturnValueMessage {
+            get {
+                return ResourceManager.GetString("MethodContextDirectSetReturnValueMessage", resourceCulture);
+            }
+        }
+
+        internal static string MethodContextDirectSetReturnValueDescription {
+            get {
+                return ResourceManager.GetString("MethodContextDirectSetReturnValueDescription", resourceCulture);
+            }
+        }
+
+        internal static string MethodContextDirectSetExceptionTitle {
+            get {
+                return ResourceManager.GetString("MethodContextDirectSetExceptionTitle", resourceCulture);
+            }
+        }
+
+        internal static string MethodContextDirectSetExceptionMessage {
+            get {
+                return ResourceManager.GetString("MethodContextDirectSetExceptionMessage", resourceCulture);
+            }
+        }
+
+        internal static string MethodContextDirectSetExceptionDescription {
+            get {
+                return ResourceManager.GetString("MethodContextDirectSetExceptionDescription", resourceCulture);
+            }
+        }
+
+        internal static string MethodContextInternalMethodTitle {
+            get {
+                return ResourceManager.GetString("MethodContextInternalMethodTitle", resourceCulture);
+            }
+        }
+
+        internal static string MethodContextInternalMethodMessage {
+            get {
+                return ResourceManager.GetString("MethodContextInternalMethodMessage", resourceCulture);
+            }
+        }
+
+        internal static string MethodContextInternalMethodDescription {
+            get {
+                return ResourceManager.GetString("MethodContextInternalMethodDescription", resourceCulture);
+            }
+        }
     }
 }

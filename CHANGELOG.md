@@ -12,6 +12,8 @@
 - 新增 `MethodContext.ClosedMethod` 属性与 `Omit.ClosedMethod` 优化项
   - 在同步方法、构造方法、传统状态机（`async`/迭代器/异步迭代器）与 .NET 11 `runtime-async` 路径下，统一为泛型类型与泛型方法提供闭合后的 `MethodBase` 实例（可获取实际泛型实参及闭合后的参数/返回类型），非泛型方法零额外 IL 并直接回退返回 `Method`
   - 默认开启，可通过 `[Optimization(MethodContext = Omit.ClosedMethod)]`（或 `Omit.All`）跳过织入并回退至 `Method`
+- `Rougamo.Analyzers` 新增 `MethodContext` 使用规范诊断规则（`RGM0530`~`RGM0533`）
+  - 对直接修改框架管理的只读元数据属性（`Mos`、`Target`、`TargetType`、`Method`、`ClosedMethod`、`Arguments`，不拦截对象初始化器与 `Arguments[i]` 元素赋值）、直接修改 `ReturnValue` / `Exception`，以及直接调用内部织入方法（`SetTaskReturnType`、`ResetForRetry`）发出编译期警告提示
 - [[#108](https://github.com/inversionhourglass/Rougamo/issues/108)][[#109](https://github.com/inversionhourglass/Rougamo/pull/109)][[#112](https://github.com/inversionhourglass/Rougamo/pull/112)] 完善对 Mono 运行时与 Unity 编译环境的兼容支持
   - 修复 Mono JIT 下 `async`/迭代器/异步迭代器状态机方法 token 引发的运行时断言崩溃问题，并保证 `MethodContext.Method` 返回泛型方法定义以维持语义一致
   - 改进类型转发（Type-Forwarded）类型解析与 Unity IL 编译器的兼容处理

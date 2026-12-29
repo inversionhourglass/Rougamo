@@ -52,6 +52,30 @@ namespace Rougamo.Analyzers.Tests
             Assert.Contains(diagnostics, x => IsMatch(x, "StructMo.cs", IDs.LIFETIME_STRUCT_UNSUPPORTED));
         }
 
+        [Fact]
+        public async Task MethodContextTest()
+        {
+            using var workspace = MSBuildWorkspace.Create();
+            var project = await GetProjectAsync(workspace);
+            var diagnostics = await GetDiagnosticsAsync<MethodContextAnalyzer>(workspace, project);
+
+            var invalidFile = "InvalidMethodContextUsageAttribute.cs";
+            var validFile = "ValidMethodContextUsageAttribute.cs";
+
+            var invalidDiagnostics = diagnostics.Where(x => x.Location.IsInSource && Path.GetFileName(x.Location.SourceTree!.FilePath) == invalidFile).ToArray();
+            var validDiagnostics = diagnostics.Where(x => x.Location.IsInSource && Path.GetFileName(x.Location.SourceTree!.FilePath) == validFile).ToArray();
+
+            Assert.Empty(validDiagnostics);
+
+            // 6 direct assignments (Mos, Target, TargetType, Method, ClosedMethod, Arguments)
+            // + 1 coalesce assignment (Target ??=) + 2 tuple deconstruction assignments (Method, ClosedMethod) = 9
+            Assert.Equal(9, invalidDiagnostics.Count(x => x.Id == IDs.METHOD_CONTEXT_READONLY_PROPERTY));
+            Assert.Single(invalidDiagnostics, x => x.Id == IDs.METHOD_CONTEXT_DIRECT_SET_RETURN_VALUE);
+            Assert.Single(invalidDiagnostics, x => x.Id == IDs.METHOD_CONTEXT_DIRECT_SET_EXCEPTION);
+            // SetTaskReturnType + ResetForRetry = 2
+            Assert.Equal(2, invalidDiagnostics.Count(x => x.Id == IDs.METHOD_CONTEXT_INTERNAL_METHOD));
+        }
+
         private static async Task<Project> GetProjectAsync(MSBuildWorkspace workspace)
         {
             return await workspace.OpenProjectAsync("../../../../TestAssemblies/AnalyzerTestAssembly/AnalyzerTestAssembly.csproj");

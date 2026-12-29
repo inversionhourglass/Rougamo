@@ -14,5 +14,10 @@
         public const string LIFETIME_UNEXPECTED_ARGUMENTS = "RGM0520";
         public const string LIFETIME_UNEXPECTED_PROPERTY = "RGM0521";
         public const string LIFETIME_STRUCT_UNSUPPORTED = "RGM0522";
+
+        public const string METHOD_CONTEXT_READONLY_PROPERTY = "RGM0530";
+        public const string METHOD_CONTEXT_DIRECT_SET_RETURN_VALUE = "RGM0531";
+        public const string METHOD_CONTEXT_DIRECT_SET_EXCEPTION = "RGM0532";
+        public const string METHOD_CONTEXT_INTERNAL_METHOD = "RGM0533";
     }
 }
