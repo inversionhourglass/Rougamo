@@ -4,6 +4,7 @@ using System;
 using System.IO;
 using Xunit;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 
 namespace Rougamo.Fody.Tests
 {
@@ -396,6 +397,30 @@ namespace Rougamo.Fody.Tests
 
             Assert.False(string.IsNullOrWhiteSpace(stackTrace));
             Assert.Contains("ThrowCore", stackTrace);
+        }
+
+        [Fact]
+        public async Task MonoGenericClassNonGenericAsyncIteratorTest()
+        {
+            var instance = Assembly.GetInstance("MonoCase`1", false, t => t.MakeGenericType(typeof(string)));
+            var logs = new List<string>();
+
+            // async method in generic class
+            var asyncResult = await instance.AsyncMethod(logs);
+            Assert.Equal(42, asyncResult);
+            Assert.Equal(["AsyncMethod OnEntry", "AsyncMethod OnSuccess", "AsyncMethod OnExit"], logs);
+            logs.Clear();
+
+            // iterator method in generic class
+            var enumerator = (IEnumerator<int>)instance.IteratorMethod(logs);
+            while (enumerator.MoveNext()) { }
+            Assert.Equal(["IteratorMethod OnEntry", "IteratorMethod OnSuccess", "IteratorMethod OnExit"], logs);
+            logs.Clear();
+
+            // async iterator method in generic class
+            var asyncEnumerator = (IAsyncEnumerator<int>)instance.AsyncIteratorMethod(logs);
+            while (await asyncEnumerator.MoveNextAsync()) { }
+            Assert.Equal(["AsyncIteratorMethod OnEntry", "AsyncIteratorMethod OnSuccess", "AsyncIteratorMethod OnExit"], logs);
         }
     }
 }
