@@ -733,6 +733,7 @@ namespace Rougamo.Fody
             }
 
             var builderTypeRef = AsyncGetBuilderType(methodDef, stateMachineTypeDef);
+            ValidateAsyncMethodBuilder(methodDef, builderTypeRef, validateSetupMembers: true, hasResult: null);
             var fBuilder = new FieldDefinition(Constants.FIELD_Builder, FieldAttributes.Public, builderTypeRef);
             var fState = new FieldDefinition(Constants.FIELD_State, FieldAttributes.Public, _tInt32Ref);
             stateMachineTypeDef.AddUniqueField(fBuilder).AddUniqueField(fState);
@@ -820,7 +821,11 @@ namespace Rougamo.Fody
             var method = methodDef.Simulate<TsAwaitable>(methodDef.DeclaringType.Simulate(this));
 
             var vStateMachine = method.CreateVariable<TsAsyncStateMachine>(stateMachineTypeRef);
-            var mCreate = builderTypeRef.GetMethod(true, x => x.IsStatic && x.Name == Constants.METHOD_Create)!.Simulate(builderTypeRef.Simulate(this));
+            if (!TryResolveBuilderMethod(builderTypeRef, IsBuilderCreateMethod, out var createMethodDef) || createMethodDef == null)
+            {
+                throw new FodyWeavingException($"Invalid async method builder '{builderTypeRef}' for '{methodDef}': missing public static parameterless Create() method.", methodDef);
+            }
+            var mCreate = createMethodDef.Simulate(builderTypeRef.Simulate(this));
 
             // .stateMachine = new();
             if (!vStateMachine.VariableDef.VariableType.IsValueType)
@@ -836,6 +841,105 @@ namespace Rougamo.Fody
             // .return stateMachine._builder.Task;
             instructions.Add(vStateMachine.Value.F_Builder.Value.P_Task.Load());
             instructions.Add(Create(OpCodes.Ret));
+        }
+
+        private static bool IsBuilderCreateMethod(MethodDefinition methodDef) =>
+            methodDef.Name == Constants.METHOD_Create &&
+            methodDef.IsPublic &&
+            methodDef.IsStatic &&
+            !methodDef.HasGenericParameters &&
+            methodDef.Parameters.Count == 0 &&
+            !methodDef.ReturnType.IsVoid();
+
+        private static bool TryResolveBuilderMethod(TypeReference builderTypeRef, Func<MethodDefinition, bool> predicate, out MethodDefinition? methodDef)
+        {
+            methodDef = null;
+            var typeDef = builderTypeRef.Resolve();
+            if (typeDef == null || typeDef.IsInterface) return false;
+
+            while (typeDef != null && typeDef.FullName != typeof(object).FullName)
+            {
+                var found = typeDef.Methods.FirstOrDefault(predicate);
+                if (found != null)
+                {
+                    methodDef = found;
+                    return true;
+                }
+                typeDef = typeDef.BaseType?.Resolve();
+            }
+
+            return false;
+        }
+
+        private static void ValidateAsyncMethodBuilder(MethodDefinition methodDef, TypeReference builderTypeRef, bool validateSetupMembers, bool? hasResult)
+        {
+            var builderTypeDef = builderTypeRef.Resolve();
+            if (builderTypeDef == null || builderTypeDef.IsInterface || builderTypeDef.IsAbstract)
+            {
+                throw new FodyWeavingException($"Invalid async method builder '{builderTypeRef}' for '{methodDef}': builder must be a concrete struct or class.", methodDef);
+            }
+
+            var missingMembers = new List<string>();
+
+            if (validateSetupMembers)
+            {
+                if (!TryResolveBuilderMethod(builderTypeRef, IsBuilderCreateMethod, out _))
+                {
+                    missingMembers.Add("public static Create()");
+                }
+
+                if (!TryResolveBuilderMethod(builderTypeRef, x => x.Name == Constants.METHOD_Start && x.IsPublic && !x.IsStatic && x.GenericParameters.Count == 1 && x.Parameters.Count == 1 && x.Parameters[0].ParameterType.IsByReference, out _))
+                {
+                    missingMembers.Add("public Start<TStateMachine>(ref TStateMachine)");
+                }
+
+                if (!TryResolvePublicInstanceProperty(builderTypeRef, Constants.PROP_Task, out var taskProp) || taskProp == null || taskProp.GetMethod.Parameters.Count != 0)
+                {
+                    missingMembers.Add("public Task property");
+                }
+                else
+                {
+                    var taskPropTypeDef = taskProp.PropertyType.Resolve();
+                    var returnTypeDef = methodDef.ReturnType.Resolve();
+                    if (taskPropTypeDef != null && returnTypeDef != null && taskPropTypeDef.FullName != returnTypeDef.FullName)
+                    {
+                        throw new FodyWeavingException($"Invalid async method builder '{builderTypeRef}' for '{methodDef}': Task property type '{taskProp.PropertyType}' does not match method return type '{methodDef.ReturnType}'.", methodDef);
+                    }
+                }
+
+                if (!TryResolveBuilderMethod(builderTypeRef, x => x.Name == Constants.METHOD_SetStateMachine && x.IsPublic && !x.IsStatic && !x.HasGenericParameters && x.Parameters.Count == 1, out _))
+                {
+                    missingMembers.Add("public SetStateMachine(IAsyncStateMachine)");
+                }
+
+                if (!TryResolveBuilderMethod(builderTypeRef, x => (x.Name == Constants.METHOD_AwaitOnCompleted || x.Name == Constants.METHOD_AwaitUnsafeOnCompleted) && x.IsPublic && !x.IsStatic && x.GenericParameters.Count == 2 && x.Parameters.Count == 2, out _))
+                {
+                    missingMembers.Add("public AwaitOnCompleted/AwaitUnsafeOnCompleted");
+                }
+            }
+
+            if (!TryResolveBuilderMethod(builderTypeRef, x => x.Name == Constants.METHOD_SetException && x.IsPublic && !x.IsStatic && !x.HasGenericParameters && x.Parameters.Count == 1, out _))
+            {
+                missingMembers.Add("public SetException(Exception)");
+            }
+
+            if (hasResult.HasValue)
+            {
+                var expectedParamCount = hasResult.Value ? 1 : 0;
+                if (!TryResolveBuilderMethod(builderTypeRef, x => x.Name == Constants.METHOD_SetResult && x.IsPublic && !x.IsStatic && !x.HasGenericParameters && x.Parameters.Count == expectedParamCount, out _))
+                {
+                    missingMembers.Add(hasResult.Value ? "public SetResult(TResult)" : "public SetResult()");
+                }
+            }
+            else if (!TryResolveBuilderMethod(builderTypeRef, x => x.Name == Constants.METHOD_SetResult && x.IsPublic && !x.IsStatic && !x.HasGenericParameters && (x.Parameters.Count == 0 || x.Parameters.Count == 1), out _))
+            {
+                missingMembers.Add("public SetResult(...)");
+            }
+
+            if (missingMembers.Count > 0)
+            {
+                throw new FodyWeavingException($"Invalid async method builder '{builderTypeRef}' for '{methodDef}': missing required member(s): {string.Join(", ", missingMembers)}.", methodDef);
+            }
         }
 
         private TypeReference AsyncGetBuilderType(MethodDefinition methodDef, TypeDefinition? stateMachineDef)
@@ -929,6 +1033,7 @@ namespace Rougamo.Fody
                 ? new FieldDefinition(Constants.FIELD_RougamoException, FieldAttributes.Private, _tExceptionRef)
                 : null;
             var builder = stateMachineTypeDef.Fields.Single(x => x.Name == Constants.FIELD_Builder);
+            ValidateAsyncMethodBuilder(rouMethod.MethodDef, builder.FieldType, validateSetupMembers: false, hasResult: result != null);
             var state = stateMachineTypeDef.Fields.Single(x => x.Name == Constants.FIELD_State);
             var parameters = StateMachineParameterFields(rouMethod);
             var declaringThis = ResolveDeclaringThisField(rouMethod, stateMachineTypeDef, parameters);
