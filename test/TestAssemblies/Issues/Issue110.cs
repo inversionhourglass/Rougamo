@@ -184,4 +184,151 @@ public class Issue110
             logs.Add("Finally");
         }
     }
+
+    [_110_EarlyDispose]
+    public IEnumerable<int> SyncEnumerableEarlyDispose(List<string> logs, List<object> captured)
+    {
+        try
+        {
+            logs.Add("Yield1");
+            yield return 1;
+            logs.Add("Yield2");
+            yield return 2;
+            logs.Add("Yield3");
+            yield return 3;
+        }
+        finally
+        {
+            logs.Add("Finally");
+        }
+    }
+
+    [_110_EarlyDispose]
+    public IEnumerator<int> SyncEnumeratorEarlyDispose(List<string> logs, List<object> captured)
+    {
+        try
+        {
+            logs.Add("Yield1");
+            yield return 10;
+            logs.Add("Yield2");
+            yield return 20;
+        }
+        finally
+        {
+            logs.Add("Finally");
+        }
+    }
+
+    [_110_EarlyDispose]
+    public IEnumerator SyncNonGenericEnumeratorEarlyDispose(List<string> logs, List<object> captured)
+    {
+        try
+        {
+            logs.Add("Yield1");
+            yield return 100;
+            logs.Add("Yield2");
+            yield return 200;
+        }
+        finally
+        {
+            logs.Add("Finally");
+        }
+    }
+
+    [_110_PooledLog]
+    public IEnumerable<int> SyncEnumerableEarlyDisposeFinallyThrow(List<string> logs, List<object> pooledInstances)
+    {
+        try
+        {
+            logs.Add("Yield1");
+            yield return 1;
+            yield return 2;
+        }
+        finally
+        {
+            logs.Add("FinallyThrow");
+            throw new System.InvalidOperationException("sync-finally-boom");
+        }
+    }
+
+    [_110_OnlySuccess]
+    public IEnumerable<int> SyncEnumerableOnlySuccessThrowOnSecond(List<string> logs)
+    {
+        logs.Add("Yield1");
+        yield return 1;
+        throw new System.InvalidOperationException("second-boom");
+    }
+
+    [_110_EarlyDisposeAsync]
+    public async IAsyncEnumerable<int> AsyncEnumerableEarlyDisposeLifecycle(List<string> logs, List<object> captured)
+    {
+        try
+        {
+            await Task.Yield();
+            logs.Add("Yield1");
+            yield return 1;
+            logs.Add("Yield2");
+            yield return 2;
+            logs.Add("Yield3");
+            yield return 3;
+        }
+        finally
+        {
+            await Task.Yield();
+            logs.Add("Finally");
+        }
+    }
+
+    [_110_EarlyDisposeAsync]
+    public async IAsyncEnumerator<int> AsyncEnumeratorEarlyDisposeLifecycle(List<string> logs, List<object> captured)
+    {
+        try
+        {
+            await Task.Yield();
+            logs.Add("Yield1");
+            yield return 10;
+            logs.Add("Yield2");
+            yield return 20;
+        }
+        finally
+        {
+            await Task.Yield();
+            logs.Add("Finally");
+        }
+    }
+
+    [_110_EarlyDisposeAsync]
+    public async IAsyncEnumerable<int> AsyncEnumerableEarlyDisposeFinallyThrow(List<string> logs)
+    {
+        try
+        {
+            await Task.Yield();
+            logs.Add("Yield1");
+            yield return 1;
+            yield return 2;
+        }
+        finally
+        {
+            await Task.Yield();
+            logs.Add("FinallyThrow");
+            throw new System.InvalidOperationException("async-finally-boom");
+        }
+    }
+
+    [_110_PooledLog]
+    public async IAsyncEnumerable<int> AsyncEnumerableEarlyDisposeSyncFinallyThrow(List<string> logs, List<object> pooledInstances)
+    {
+        try
+        {
+            await Task.Yield();
+            logs.Add("Yield1");
+            yield return 1;
+            yield return 2;
+        }
+        finally
+        {
+            logs.Add("FinallyThrow");
+            throw new System.InvalidOperationException("async-sync-finally-boom");
+        }
+    }
 }

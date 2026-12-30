@@ -1272,4 +1272,156 @@ public class IssueTest
         Assert.Equal(["e"], enumItems[0]);
         Assert.Equal(["AsyncEnumerableArray`1 OnEntry", "AsyncEnumerableArray`1 OnSuccess", "AsyncEnumerableArray`1 OnExit"], logs);
     }
+
+    [Fact]
+    public async Task IteratorEarlyDisposeLifecycleTest()
+    {
+        var instance = Assembly.GetInstance(nameof(Issue110));
+        var logs = new List<string>();
+        var captured = new List<object>();
+
+        // 1. Sync IEnumerable<T> early break calls inner finally, records yielded items, then calls OnSuccess & OnExit
+        var items = new List<int>();
+        foreach (var v in (IEnumerable<int>)instance.SyncEnumerableEarlyDispose(logs, captured))
+        {
+            items.Add(v);
+            break;
+        }
+        Assert.Equal([1], items);
+        Assert.Equal(["OnEntry", "Yield1", "Finally", "OnSuccess", "OnExit"], logs);
+#if DEBUG
+        Assert.Single(captured);
+        Assert.Equal([1], (int[])captured[0]);
+#endif
+        logs.Clear();
+        captured.Clear();
+        items.Clear();
+
+        // 2. Sync IEnumerator<T> early Dispose (including idempotent double Dispose)
+        var syncEnum = (IEnumerator<int>)instance.SyncEnumeratorEarlyDispose(logs, captured);
+        Assert.True(syncEnum.MoveNext());
+        Assert.Equal(10, syncEnum.Current);
+        syncEnum.Dispose();
+        syncEnum.Dispose();
+        Assert.Equal(["OnEntry", "Yield1", "Finally", "OnSuccess", "OnExit"], logs);
+#if DEBUG
+        Assert.Single(captured);
+        Assert.Equal([10], (int[])captured[0]);
+#endif
+        logs.Clear();
+        captured.Clear();
+
+        // 3. Sync non-generic IEnumerator early Dispose
+        var rawEnum = (IEnumerator)instance.SyncNonGenericEnumeratorEarlyDispose(logs, captured);
+        Assert.True(rawEnum.MoveNext());
+        Assert.Equal(100, rawEnum.Current);
+        ((IDisposable)rawEnum).Dispose();
+        ((IDisposable)rawEnum).Dispose();
+        Assert.Equal(["OnEntry", "Yield1", "Finally", "OnSuccess", "OnExit"], logs);
+#if DEBUG
+        Assert.Single(captured);
+        Assert.Equal([100], ((object[])captured[0]).Cast<int>().ToArray());
+#endif
+        logs.Clear();
+        captured.Clear();
+
+        // 4. Sync iterator inner finally throws on early break -> OnException + OnExit (no OnSuccess), rethrows, returns pooled Mo
+        var pooled = new List<object>();
+        var syncFinallyEx = Assert.Throws<InvalidOperationException>(() =>
+        {
+            foreach (var _ in (IEnumerable<int>)instance.SyncEnumerableEarlyDisposeFinallyThrow(logs, pooled))
+            {
+                break;
+            }
+        });
+        Assert.Equal("sync-finally-boom", syncFinallyEx.Message);
+        Assert.Equal(["OnEntry", "Yield1", "FinallyThrow", "OnException:sync-finally-boom", "OnExit"], logs);
+        logs.Clear();
+
+        // Verify pooled Mo was returned despite exception in inner finally
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            foreach (var _ in (IEnumerable<int>)instance.SyncEnumerableEarlyDisposeFinallyThrow(logs, pooled))
+            {
+                break;
+            }
+        });
+        Assert.Equal(2, pooled.Count);
+        Assert.Same(pooled[0], pooled[1]);
+        logs.Clear();
+        pooled.Clear();
+
+        // 5. Sync iterator with OnSuccess-only aspect throwing on 2nd iteration must NOT invoke OnSuccess in fault->Dispose
+        var secondEx = Assert.Throws<InvalidOperationException>(() =>
+        {
+            foreach (var _ in (IEnumerable<int>)instance.SyncEnumerableOnlySuccessThrowOnSecond(logs)) ;
+        });
+        Assert.Equal("second-boom", secondEx.Message);
+        Assert.Equal(["Yield1"], logs);
+        logs.Clear();
+
+        // 6. Async IAsyncEnumerable<T> early break with suspending finally & async aspect
+        await foreach (var v in (IAsyncEnumerable<int>)instance.AsyncEnumerableEarlyDisposeLifecycle(logs, captured))
+        {
+            items.Add(v);
+            break;
+        }
+        Assert.Equal([1], items);
+        Assert.Equal(["OnEntryAsync", "Yield1", "Finally", "OnSuccessAsync", "OnExitAsync"], logs);
+#if DEBUG
+        Assert.Single(captured);
+        Assert.Equal([1], (int[])captured[0]);
+#endif
+        logs.Clear();
+        captured.Clear();
+        items.Clear();
+
+        // 7. Async IAsyncEnumerator<T> early DisposeAsync (including idempotent double DisposeAsync)
+        var asyncEnum = (IAsyncEnumerator<int>)instance.AsyncEnumeratorEarlyDisposeLifecycle(logs, captured);
+        Assert.True(await asyncEnum.MoveNextAsync());
+        Assert.Equal(10, asyncEnum.Current);
+        await asyncEnum.DisposeAsync();
+        await asyncEnum.DisposeAsync();
+        Assert.Equal(["OnEntryAsync", "Yield1", "Finally", "OnSuccessAsync", "OnExitAsync"], logs);
+#if DEBUG
+        Assert.Single(captured);
+        Assert.Equal([10], (int[])captured[0]);
+#endif
+        logs.Clear();
+        captured.Clear();
+
+        // 8. Async iterator suspending finally throws on early break -> OnExceptionAsync + OnExitAsync (no OnSuccessAsync), rethrows
+        var asyncFinallyEx = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await foreach (var _ in (IAsyncEnumerable<int>)instance.AsyncEnumerableEarlyDisposeFinallyThrow(logs))
+            {
+                break;
+            }
+        });
+        Assert.Equal("async-finally-boom", asyncFinallyEx.Message);
+        Assert.Equal(["OnEntryAsync", "Yield1", "FinallyThrow", "OnExceptionAsync:async-finally-boom", "OnExitAsync"], logs);
+        logs.Clear();
+
+        // 9. Async iterator sync finally throws on early break -> OnException + OnExit, rethrows, returns pooled Mo
+        var asyncSyncFinallyEx = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await foreach (var _ in (IAsyncEnumerable<int>)instance.AsyncEnumerableEarlyDisposeSyncFinallyThrow(logs, pooled))
+            {
+                break;
+            }
+        });
+        Assert.Equal("async-sync-finally-boom", asyncSyncFinallyEx.Message);
+        Assert.Equal(["OnEntry", "Yield1", "FinallyThrow", "OnException:async-sync-finally-boom", "OnExit"], logs);
+        logs.Clear();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await foreach (var _ in (IAsyncEnumerable<int>)instance.AsyncEnumerableEarlyDisposeSyncFinallyThrow(logs, pooled))
+            {
+                break;
+            }
+        });
+        Assert.Equal(2, pooled.Count);
+        Assert.Same(pooled[0], pooled[1]);
+    }
 }

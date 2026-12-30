@@ -68,3 +68,98 @@ public class _110_PooledAttribute : MoAttribute
         }
     }
 }
+
+public class _110_EarlyDisposeAttribute : MoAttribute
+{
+    public override void OnEntry(MethodContext context)
+    {
+        ((List<string>)context.Arguments[0]).Add("OnEntry");
+    }
+
+    public override void OnSuccess(MethodContext context)
+    {
+        ((List<string>)context.Arguments[0]).Add("OnSuccess");
+        if (context.Arguments.Length > 1 && context.Arguments[1] is List<object> captured && context.ReturnValue != null)
+        {
+            captured.Add(context.ReturnValue);
+        }
+    }
+
+    public override void OnException(MethodContext context)
+    {
+        ((List<string>)context.Arguments[0]).Add($"OnException:{context.Exception?.Message}");
+    }
+
+    public override void OnExit(MethodContext context)
+    {
+        ((List<string>)context.Arguments[0]).Add("OnExit");
+    }
+}
+
+public class _110_EarlyDisposeAsyncAttribute : AsyncMoAttribute
+{
+    public override async System.Threading.Tasks.ValueTask OnEntryAsync(MethodContext context)
+    {
+        await System.Threading.Tasks.Task.Yield();
+        ((List<string>)context.Arguments[0]).Add("OnEntryAsync");
+    }
+
+    public override async System.Threading.Tasks.ValueTask OnSuccessAsync(MethodContext context)
+    {
+        await System.Threading.Tasks.Task.Yield();
+        ((List<string>)context.Arguments[0]).Add("OnSuccessAsync");
+        if (context.Arguments.Length > 1 && context.Arguments[1] is List<object> captured && context.ReturnValue != null)
+        {
+            captured.Add(context.ReturnValue);
+        }
+    }
+
+    public override async System.Threading.Tasks.ValueTask OnExceptionAsync(MethodContext context)
+    {
+        await System.Threading.Tasks.Task.Yield();
+        ((List<string>)context.Arguments[0]).Add($"OnExceptionAsync:{context.Exception?.Message}");
+    }
+
+    public override async System.Threading.Tasks.ValueTask OnExitAsync(MethodContext context)
+    {
+        await System.Threading.Tasks.Task.Yield();
+        ((List<string>)context.Arguments[0]).Add("OnExitAsync");
+    }
+}
+
+[Advice(Feature.OnSuccess)]
+public class _110_OnlySuccessAttribute : MoAttribute
+{
+    public override void OnSuccess(MethodContext context)
+    {
+        ((List<string>)context.Arguments[0]).Add("OnSuccess");
+    }
+}
+
+[Lifetime(Lifetime.Pooled)]
+public class _110_PooledLogAttribute : MoAttribute
+{
+    public override void OnEntry(MethodContext context)
+    {
+        ((List<string>)context.Arguments[0]).Add("OnEntry");
+        if (context.Arguments.Length > 1 && context.Arguments[1] is List<object> instances)
+        {
+            instances.Add(this);
+        }
+    }
+
+    public override void OnSuccess(MethodContext context)
+    {
+        ((List<string>)context.Arguments[0]).Add("OnSuccess");
+    }
+
+    public override void OnException(MethodContext context)
+    {
+        ((List<string>)context.Arguments[0]).Add($"OnException:{context.Exception?.Message}");
+    }
+
+    public override void OnExit(MethodContext context)
+    {
+        ((List<string>)context.Arguments[0]).Add("OnExit");
+    }
+}
