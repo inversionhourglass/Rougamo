@@ -169,11 +169,15 @@ public class MyMoAttribute : MoAttribute
               context.Datas["retried"] = true; // ✅ 跨重试保留
               context.RetryCount = 1;          // 触发重试，再次执行前自动清空 Exception / ExceptionHandled / ReturnValue 等状态
           }
+          else
+          {
+              context.RetryCount = 0;          // 已重试过，清零停止继续重试
+          }
       }
 
       public override void OnSuccess(MethodContext context)
       {
-          // 重试成功后：context.Exception == null，context.HasException == false
+          context.RetryCount = 0;              // 重试成功后清零；此时 context.Exception == null，context.HasException == false
       }
   }
   ```
