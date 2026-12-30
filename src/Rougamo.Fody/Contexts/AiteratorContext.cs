@@ -26,6 +26,8 @@ namespace Rougamo.Fody.Contexts
 
         public Instruction AnchorSwitchMoveNext { get; } = Create(OpCodes.Nop);
 
+        public Instruction AnchorOnSuccessAsync { get; } = Create(OpCodes.Nop);
+
         public Instruction AnchorOnExceptionAsync { get; } = Create(OpCodes.Nop);
 
         public Instruction AnchorOnExitAsync { get; } = Create(OpCodes.Nop);

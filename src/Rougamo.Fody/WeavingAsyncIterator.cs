@@ -79,8 +79,10 @@ namespace Rougamo.Fody
             var fInnerException = tStateMachine.F_InnerException;
 
             Instruction? outerTryStart = null, outerCatchStart = null, outerCatchEnd = null, innerTryStart = null, innerCatchStart = null, innerCatchEnd = Create(OpCodes.Nop);
+            Instruction? earlyDisposeTryStart = null, earlyDisposeCatchStart = null, earlyDisposeCatchEnd = Create(OpCodes.Nop);
             Instruction? poolTryStart = null, poolFinallyStart = Create(OpCodes.Nop), poolFinallyEnd = Create(OpCodes.Nop), poolingEnd = Create(OpCodes.Nop);
             var anchorDisposeEarly = Create(OpCodes.Nop);
+            var anchorDisposeEarlyTryEntry = Create(OpCodes.Nop);
             var switches = Create(OpCodes.Switch, []);
 
             var pooledItems = new List<IParameterSimulation> { tStateMachine.F_MethodContext };
@@ -215,6 +217,8 @@ namespace Rougamo.Fody
                                 // goto YIELD;
                                 Create(OpCodes.Leave, context.AnchorYield)
                             ]));
+                            // .ON_SUCCESS
+                            instructions.Add(context.AnchorOnSuccessAsync);
                             // ._context.ReturnValue = _items.ToArray();
                             instructions.Add(IteratorSaveReturnValue(rouMethod, tStateMachine));
                             // ._mo.OnSuccessAsync(_context).GetAwaiter(); ...
@@ -244,8 +248,65 @@ namespace Rougamo.Fody
                         }
                         // .DISPOSE_EARLY:
                         instructions.Add(anchorDisposeEarly);
-                        instructions.Add(AiteratorEarlyDisposeAsync(rouMethod, tStateMachine, vMoAwaiter, vState, context));
-                        instructions.Add(Create(OpCodes.Leave, context.AnchorEnd));
+                        // .if (_iterator == null) goto END;
+                        instructions.Add(tStateMachine.F_Iterator.IsNull().If(_ => [Create(OpCodes.Leave, context.AnchorEnd)]));
+                        // .state = -1;
+                        instructions.Add(vState.Assign(-1));
+                        // .case EARLY_DISPOSE:
+                        instructions.Add(context.AnchorSwitches.AddGet(anchorDisposeEarlyTryEntry));
+                        {
+                            var vDisposeTask = tStateMachine.M_MoveNext.CreateVariable<TsAwaitable>(tStateMachine.F_Iterator.Value.M_DisposeAsync.Result);
+                            // .try
+                            {
+                                // .if (state == EARLY_DISPOSE)
+                                earlyDisposeTryStart = instructions.AddGetFirst(vState.IsEqual(context.State).If((a1, a2) =>
+                                [
+                                    // .moAwaiter = _moAwaiter;
+                                    .. vMoAwaiter.Assign(tStateMachine.F_MoAwaiter),
+                                    // .state = -1;
+                                    .. vState.Assign(-1)
+                                ], (a1, a2) =>
+                                [
+                                    // .moAwaiter = _iterator.DisposeAsync().GetAwaiter();
+                                    .. vDisposeTask.Assign(_ => tStateMachine.F_Iterator.Value.M_DisposeAsync.Call(tStateMachine.M_MoveNext)),
+                                    .. vMoAwaiter.Assign(_ => vDisposeTask.Value.M_GetAwaiter.Call(tStateMachine.M_MoveNext)),
+                                    // .if (!moAwaiter.IsCompleted) { ... }
+                                    .. AsyncIsAwaiterCompleted(tStateMachine, tStateMachine.F_MoAwaiter, vMoAwaiter, vState, context)
+                                ]));
+                                // .moAwaiter.GetResult();
+                                instructions.Add(vMoAwaiter.Value.M_GetResult.Call(tStateMachine.M_MoveNext));
+                                if (vInnerException != null)
+                                {
+                                    instructions.Add(Create(OpCodes.Leave, earlyDisposeCatchEnd));
+                                }
+                            }
+                            // .catch (Exception innerException)
+                            if (vInnerException != null)
+                            {
+                                earlyDisposeCatchStart = instructions.AddGetFirst(vInnerException.Assign(_ => []));
+                                if (fInnerException != null)
+                                {
+                                    // ._innerException = innerException;
+                                    instructions.Add(fInnerException.Assign(vInnerException));
+                                    instructions.Add(Create(OpCodes.Leave, earlyDisposeCatchEnd));
+                                }
+
+                                instructions.Add(earlyDisposeCatchEnd);
+                            }
+
+                            if (fInnerException != null)
+                            {
+                                // .if (_innerException != null)
+                                instructions.Add(fInnerException.IsNull().IfNot(_ => [
+                                    // ._context.Exception = _innerException;
+                                    .. tStateMachine.F_MethodContext.Value.P_Exception.Assign(fInnerException),
+                                    // .goto ON_EXCEPTION;
+                                    Create(OpCodes.Br, context.AnchorOnExceptionAsync)
+                                ]));
+                            }
+                            // .goto ON_SUCCESS;
+                            instructions.Add(Create(OpCodes.Br, context.AnchorOnSuccessAsync));
+                        }
                     }
                 }
                 // .finally
@@ -276,6 +337,11 @@ namespace Rougamo.Fody
                     {
                         // ._innerException = null;
                         instructions.Add(fInnerException.AssignDefault());
+                    }
+                    if (tStateMachine.F_Items != null)
+                    {
+                        // ._items = null;
+                        instructions.Add(tStateMachine.F_Items.AssignDefault());
                     }
                     // ._iterator = null;
                     instructions.Add(tStateMachine.F_Iterator.AssignDefault());
@@ -317,6 +383,7 @@ namespace Rougamo.Fody
             switches.Operand = context.AnchorSwitches.ToArray();
 
             SetTryCatch(mMoveNext.Def, innerTryStart, innerCatchStart, innerCatchEnd);
+            SetTryCatch(mMoveNext.Def, earlyDisposeTryStart, earlyDisposeCatchStart, earlyDisposeCatchEnd);
             SetTryFinally(mMoveNext.Def, poolTryStart, poolFinallyStart, poolFinallyEnd);
             SetTryCatch(mMoveNext.Def, outerTryStart, outerCatchStart, outerCatchEnd);
         }
@@ -353,22 +420,6 @@ namespace Rougamo.Fody
                 return fException.IsNull().If(anchor, null, (a1, a2) => vHasNext.IfNot(_ => [Create(OpCodes.Br, anchor)]), (a1, a2) => body);
             }
             return vHasNext.IfNot(_ => body);
-        }
-
-        private IList<Instruction> AiteratorEarlyDisposeAsync(RouMethod rouMethod, TsAsyncIteratorStateMachine tStateMachine, VariableSimulation<TsAwaiter> vMoAwaiter, VariableSimulation vState, IAsyncContext context)
-        {
-            var vDisposeTask = tStateMachine.M_MoveNext.CreateVariable<TsAwaitable>(tStateMachine.F_Iterator.Value.M_DisposeAsync.Result);
-            context.AwaitFirst = true;
-
-            return tStateMachine.F_Iterator.IsNull().IfNot(_ => [
-                // .var awaiter = _iterator.DisposeAsync().GetAwaiter();
-                .. vDisposeTask.Assign(_ => tStateMachine.F_Iterator.Value.M_DisposeAsync.Call(tStateMachine.M_MoveNext)),
-                .. vMoAwaiter.Assign(_ => vDisposeTask.Value.M_GetAwaiter.Call(tStateMachine.M_MoveNext)),
-                // .if (!awaiter.IsCompleted) { ... }
-                .. AsyncIsAwaiterCompleted(tStateMachine, tStateMachine.F_MoAwaiter, vMoAwaiter, vState, context),
-                Create(OpCodes.Br, context.GetNextStateReadyAnchor()),
-                .. AsyncAwaitMoAwaiterIfNeed(rouMethod, tStateMachine, vMoAwaiter, vState, context)
-            ]);
         }
 
         private AiteratorFields AiteratorResolveFields(RouMethod rouMethod, TypeDefinition stateMachineTypeDef, bool isEnumerator)

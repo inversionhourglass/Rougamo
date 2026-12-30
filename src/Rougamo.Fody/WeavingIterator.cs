@@ -110,6 +110,8 @@ namespace Rougamo.Fody
                     Create(OpCodes.Leave, faultEnd)
                 ]));
                 instructions.Add(context.AnchorState1);
+                // ._state = -1;
+                instructions.Add(tStateMachine.F_State.Assign(-1));
                 // .try
                 {
                     // .hasNext = _iterator.MoveNext();
@@ -148,7 +150,7 @@ namespace Rougamo.Fody
                 // ._state = -1;
                 instructions.Add(tStateMachine.F_State.Assign(-1));
                 // ._context.ReturnValue = _items.ToArray();
-                instructions.Add(IteratorSaveReturnValue(rouMethod, tStateMachine));
+                instructions.Add(IteratorSaveReturnValue(rouMethod, tStateMachine, mMoveNext));
                 // ._mo.OnSuccess(_context);
                 instructions.Add(StateMachineSyncMosNo(rouMethod, tStateMachine, Feature.OnSuccess, mo => mo.M_OnSuccess));
                 // ._mo.OnExit(_context);
@@ -176,41 +178,114 @@ namespace Rougamo.Fody
             SetTryFault(mMoveNext.Def, faultTryStart, faultStart, faultEnd);
         }
 
-        private void IteratorBuildDispose(RouMethod rouMethod,TsIteratorStateMachine tStateMachine, List<IParameterSimulation> pooledItems)
+        private void IteratorBuildDispose(RouMethod rouMethod, TsIteratorStateMachine tStateMachine, List<IParameterSimulation> pooledItems)
         {
             var mDispose = tStateMachine.M_Dispose;
             mDispose.Def.Clear();
 
             var instructions = mDispose.Def.Body.Instructions;
 
-            // .if (_state == -3) return;
-            instructions.Add(tStateMachine.F_State.IsEqual(-3).If(_ => [Create(OpCodes.Ret)]));
+            var vState = mDispose.CreateVariable(_tInt32Ref);
+            var vException = rouMethod.Features.HasIntersection(Feature.OnException | Feature.OnExit) ? mDispose.CreateVariable(_tExceptionRef) : null;
 
-            // ._state = -3;
-            instructions.Add(tStateMachine.F_State.Assign(-3));
-
-            foreach (var pooledItem in pooledItems)
-            {
-                // .if (pooledItem != null)
-                instructions.Add(pooledItem.IsNull().IfNot(_ => [
-                    // .RougamoPool<..>.Return(..);
-                    .. ReturnToPool(pooledItem, mDispose),
-                    // .pooledItem = null;
-                    .. ((FieldSimulation)pooledItem).AssignDefault()
-                ]));
-            }
-
-            // .if (_iterator != null) ((IDisposable)_iterator).Dispose();
             var tDisposable = new TsDisposable(_tIDisposableRef, new EmptyHost(this), this);
-            instructions.Add(tStateMachine.F_Iterator.IsNull().IfNot(_ => [
+            IList<Instruction> DisposeInnerIterator() => tStateMachine.F_Iterator.IsNull().IfNot(_ => [
                 .. tStateMachine.F_Iterator.Load(),
                 .. tStateMachine.F_Iterator.Cast(tDisposable),
                 .. tDisposable.M_Dispose.Call(mDispose)
-            ]));
+            ]);
+
+            Instruction? tryStart = null, catchStart = null, catchEnd = Create(OpCodes.Nop);
+            Instruction poolTryStart = Create(OpCodes.Nop), poolFinallyStart = Create(OpCodes.Nop), poolFinallyEnd = Create(OpCodes.Nop);
+
+            // .var state = _state;
+            instructions.Add(vState.Assign(tStateMachine.F_State));
+            // .if (state == -3) return;
+            instructions.Add(vState.IsEqual(-3).If(_ => [Create(OpCodes.Ret)]));
+            // ._state = -3;
+            instructions.Add(tStateMachine.F_State.Assign(-3));
+
+            instructions.Add(poolTryStart);
+            // .try
+            {
+                // .if (state == 1)
+                instructions.Add(vState.IsEqual(1).If((a1, a2) =>
+                {
+                    var body = new List<Instruction>();
+
+                    // .try
+                    {
+                        tryStart = Create(OpCodes.Nop);
+                        body.Add(tryStart);
+                        // .if (_iterator != null) ((IDisposable)_iterator).Dispose();
+                        body.AddRange(DisposeInnerIterator());
+                        if (vException != null) body.Add(Create(OpCodes.Leave, catchEnd));
+                    }
+                    // .catch (Exception ex)
+                    if (vException != null)
+                    {
+                        var assignEx = vException.Assign(_ => []);
+                        catchStart = assignEx.First();
+                        body.AddRange(assignEx);
+                        // ._context.Exception = ex;
+                        body.AddRange(tStateMachine.F_MethodContext.Value.P_Exception.Assign(vException));
+                        // ._mo.OnException(_context);
+                        body.AddRange(SyncMosOn(rouMethod, mDispose, tStateMachine.F_MethodContext, tStateMachine.F_Mos.Select(x => x.Value).ToArray(), Feature.OnException, mo => mo.M_OnException));
+                        // ._mo.OnExit(_context);
+                        body.AddRange(SyncMosOn(rouMethod, mDispose, tStateMachine.F_MethodContext, tStateMachine.F_Mos.Select(x => x.Value).ToArray(), Feature.OnExit, mo => mo.M_OnExit));
+                        // .throw;
+                        body.Add(Create(OpCodes.Rethrow));
+
+                        body.Add(catchEnd);
+                    }
+
+                    // ._context.ReturnValue = _items.ToArray();
+                    body.AddRange(IteratorSaveReturnValue(rouMethod, tStateMachine, mDispose));
+                    // ._mo.OnSuccess(_context);
+                    body.AddRange(SyncMosOn(rouMethod, mDispose, tStateMachine.F_MethodContext, tStateMachine.F_Mos.Select(x => x.Value).ToArray(), Feature.OnSuccess, mo => mo.M_OnSuccess));
+                    // ._mo.OnExit(_context);
+                    body.AddRange(SyncMosOn(rouMethod, mDispose, tStateMachine.F_MethodContext, tStateMachine.F_Mos.Select(x => x.Value).ToArray(), Feature.OnExit, mo => mo.M_OnExit));
+
+                    return body;
+                }, (a1, a2) => DisposeInnerIterator()));
+
+                instructions.Add(Create(OpCodes.Leave, poolFinallyEnd));
+            }
+            // .finally
+            {
+                instructions.Add(poolFinallyStart);
+
+                foreach (var pooledItem in pooledItems)
+                {
+                    // .if (pooledItem != null)
+                    instructions.Add(pooledItem.IsNull().IfNot(_ => [
+                        // .RougamoPool<..>.Return(..);
+                        .. ReturnToPool(pooledItem, mDispose),
+                        // .pooledItem = null;
+                        .. ((FieldSimulation)pooledItem).AssignDefault()
+                    ]));
+                }
+
+                if (tStateMachine.F_Items != null)
+                {
+                    // ._items = null;
+                    instructions.Add(tStateMachine.F_Items.AssignDefault());
+                }
+                // ._iterator = null;
+                instructions.Add(tStateMachine.F_Iterator.AssignDefault());
+
+                instructions.Add(Create(OpCodes.Endfinally));
+                instructions.Add(poolFinallyEnd);
+            }
 
             // .return
             instructions.Add(Create(OpCodes.Ret));
 
+            SetTryCatch(mDispose.Def, tryStart, catchStart, catchEnd);
+            SetTryFinally(mDispose.Def, poolTryStart, poolFinallyStart, poolFinallyEnd);
+
+            StackTraceHidden(mDispose.Def);
+            DebuggerStepThrough(mDispose.Def);
             mDispose.Def.Body.InitLocals = true;
             mDispose.Def.Body.OptimizePlus();
         }
@@ -231,12 +306,12 @@ namespace Rougamo.Fody
             return tStateMachine.F_Items.Value.M_Add.Call(tStateMachine.M_MoveNext, tStateMachine.F_Current);
         }
 
-        private IList<Instruction> IteratorSaveReturnValue(RouMethod rouMethod, IIteratorStateMachine tStateMachine)
+        private IList<Instruction> IteratorSaveReturnValue(RouMethod rouMethod, IIteratorStateMachine tStateMachine, MethodSimulation? executingMethod = null)
         {
             if (tStateMachine.F_Items == null) return [];
 
             // ._context.ReturnValue = _items.ToArray();
-            return tStateMachine.F_MethodContext.Value.P_ReturnValue.Assign(target => tStateMachine.F_Items.Value.M_ToArray.Call(tStateMachine.M_MoveNext));
+            return tStateMachine.F_MethodContext.Value.P_ReturnValue.Assign(target => tStateMachine.F_Items.Value.M_ToArray.Call(executingMethod ?? tStateMachine.M_MoveNext));
         }
 
         private FieldDefinition ResolveIteratorCurrentField(TypeDefinition stateMachineTypeDef)
