@@ -146,13 +146,90 @@ public class CustomAsyncBuilderValidationTests
             var weaver = new ModuleWeaver(true);
             var result = weaver.ExecuteTestRun(assemblyPath, false);
             var warnings = result.Warnings.Select(w => w.Text).ToArray();
-            Assert.Contains(warnings, w => w.Contains("NoAwaiterTask") && w.Contains("GetAwaiter()"));
+            Assert.Contains(warnings, w => w.Contains("NoAwaiterTask") && w.Contains("instance GetAwaiter()") && w.Contains("extension-method"));
             Assert.DoesNotContain(warnings, w => w.Contains("The async void method"));
         }
         finally
         {
             Cleanup(outputDir, assemblyNameStr, assemblyPath);
         }
+    }
+
+    [Fact]
+    public void MethodLevelEmptyBuilderOnNonAsyncTask_ThrowsClearFodyWeavingException()
+    {
+        var ex = AssertMethodLevelBuilderWeaveThrows(module =>
+        {
+            var valueTypeRef = module.ImportReference(typeof(ValueType));
+            var emptyBuilder = new TypeDefinition("Synthetic", "EmptyBuilder", TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit, valueTypeRef);
+            module.Types.Add(emptyBuilder);
+            return emptyBuilder;
+        });
+
+        Assert.Contains("EmptyBuilder", ex.Message);
+        Assert.Contains("Create()", ex.Message);
+        Assert.Contains("Start<TStateMachine>", ex.Message);
+        Assert.Contains("Task property", ex.Message);
+        Assert.Contains("SetStateMachine", ex.Message);
+        Assert.Contains("SetException", ex.Message);
+        Assert.Contains("SetResult", ex.Message);
+        Assert.DoesNotContain("NullReferenceException", ex.Message);
+    }
+
+    [Fact]
+    public void MethodLevelMismatchedBuilderTaskType_ThrowsClearFodyWeavingException()
+    {
+        var ex = AssertMethodLevelBuilderWeaveThrows(module => module.ImportReference(typeof(AsyncTaskMethodBuilder)));
+
+        Assert.Contains("Task property type", ex.Message);
+        Assert.Contains("does not match method return type", ex.Message);
+    }
+
+    [Fact]
+    public void MethodLevelBuilderMissingSetResultArg_ThrowsClearFodyWeavingException()
+    {
+        var ex = AssertMethodLevelBuilderWeaveThrows(module =>
+        {
+            var builder = CreateSimpleBuilder(module, "ZeroArgSetResultBuilder", out _);
+            var taskOfIntRef = new GenericInstanceType(module.ImportReference(typeof(Task<>)));
+            taskOfIntRef.GenericArguments.Add(module.TypeSystem.Int32);
+            AddBuilderTaskProperty(builder, taskOfIntRef);
+            return builder;
+        });
+
+        Assert.Contains("ZeroArgSetResultBuilder", ex.Message);
+        Assert.Contains("SetResult(TResult)", ex.Message);
+    }
+
+    [Fact]
+    public void MethodLevelObjectBuilder_ThrowsClearFodyWeavingException()
+    {
+        var ex = AssertMethodLevelBuilderWeaveThrows(module => module.TypeSystem.Object);
+
+        Assert.Contains("System.Object", ex.Message);
+        Assert.Contains("Create()", ex.Message);
+        Assert.DoesNotContain("NullReferenceException", ex.Message);
+    }
+
+    [Fact]
+    public void WeaverAssemblyVersion_MatchesRougamoPackageVersion()
+    {
+        var rougamoAsm = typeof(MoAttribute).Assembly;
+        var weaverAsm = typeof(ModuleWeaver).Assembly;
+
+        Assert.Equal(rougamoAsm.GetName().Version, weaverAsm.GetName().Version);
+        Assert.NotEqual(new Version(1, 0, 0, 0), weaverAsm.GetName().Version);
+
+        var rougamoInfo = rougamoAsm.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
+            .SingleOrDefault()?.InformationalVersion;
+        var weaverInfo = weaverAsm.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
+            .SingleOrDefault()?.InformationalVersion;
+
+        Assert.False(string.IsNullOrEmpty(rougamoInfo));
+        Assert.False(string.IsNullOrEmpty(weaverInfo));
+        Assert.Equal(rougamoInfo!.Split('+')[0], weaverInfo!.Split('+')[0]);
     }
 
 #if NETCOREAPP3_0_OR_GREATER
@@ -253,6 +330,53 @@ public class CustomAsyncBuilderValidationTests
         return weakRef;
     }
 #endif
+
+    private static FodyWeavingException AssertMethodLevelBuilderWeaveThrows(Func<ModuleDefinition, TypeReference> buildBuilderType)
+    {
+        var outputDir = Path.GetDirectoryName(typeof(CustomAsyncBuilderValidationTests).Assembly.Location)!;
+        var assemblyNameStr = $"SyntheticMethodBuilder_{Guid.NewGuid():N}";
+        var assemblyPath = Path.Combine(outputDir, $"{assemblyNameStr}.dll");
+        try
+        {
+            var assemblyName = new AssemblyNameDefinition(assemblyNameStr, new Version(1, 0, 0, 0));
+            using (var assembly = AssemblyDefinition.CreateAssembly(assemblyName, assemblyNameStr, ModuleKind.Dll))
+            {
+                var module = assembly.MainModule;
+                var moCtorRef = module.ImportReference(typeof(Issues.Attributes._111_Attribute).GetConstructor(Type.EmptyTypes));
+                var ambCtorRef = module.ImportReference(typeof(AsyncMethodBuilderAttribute).GetConstructor([typeof(Type)]));
+                var taskOfIntRef = new GenericInstanceType(module.ImportReference(typeof(Task<>)));
+                taskOfIntRef.GenericArguments.Add(module.TypeSystem.Int32);
+                var fromResultDef = module.ImportReference(typeof(Task).GetMethod(nameof(Task.FromResult))!);
+                var fromResultInt = new GenericInstanceMethod(fromResultDef);
+                fromResultInt.GenericArguments.Add(module.TypeSystem.Int32);
+
+                var builderTypeRef = buildBuilderType(module);
+
+                var sampleType = new TypeDefinition("Synthetic", "EntryPoint", TypeAttributes.Public | TypeAttributes.Class, module.TypeSystem.Object);
+                module.Types.Add(sampleType);
+
+                var methodDef = new MethodDefinition("NotAsyncTaskOfInt", MethodAttributes.Public | MethodAttributes.Static, taskOfIntRef);
+                methodDef.CustomAttributes.Add(new CustomAttribute(moCtorRef));
+                var ambAttr = new CustomAttribute(ambCtorRef);
+                ambAttr.ConstructorArguments.Add(new CustomAttributeArgument(module.ImportReference(typeof(Type)), builderTypeRef));
+                methodDef.CustomAttributes.Add(ambAttr);
+
+                methodDef.Body.Instructions.Add(Instruction.Create(OpCodes.Ldc_I4_1));
+                methodDef.Body.Instructions.Add(Instruction.Create(OpCodes.Call, fromResultInt));
+                methodDef.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
+                sampleType.Methods.Add(methodDef);
+
+                assembly.Write(assemblyPath);
+            }
+
+            var weaver = new ModuleWeaver(true);
+            return Assert.Throws<FodyWeavingException>(() => weaver.ExecuteTestRun(assemblyPath, false));
+        }
+        finally
+        {
+            Cleanup(outputDir, assemblyNameStr, assemblyPath);
+        }
+    }
 
     private static FodyWeavingException AssertWeaveThrows(Func<ModuleDefinition, TypeReference> buildReturnType)
     {
