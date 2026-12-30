@@ -77,7 +77,7 @@ public class StreamService
 ### [[#111](https://github.com/inversionhourglass/Rougamo/issues/111)][[#112](https://github.com/inversionhourglass/Rougamo/pull/112)] 完善自定义异步返回类型与 Unity 异步场景支持
 
 - 支持 Unity `UniTask` / `UniTask<T>`、Unity `Awaitable` / `Awaitable<T>`，以及类型级和方法级 `[AsyncMethodBuilder]` 标记的自定义 task-like 返回类型；对不满足规范的自定义 builder 在编译期快速失败并给出明确提示
-- 对无 `GetAwaiter()` 的 fire-and-forget 异步返回类型（如 `UniTaskVoid`），自动回退为同步织入并输出明确的编译警告
+- 对无实例 `GetAwaiter()` 方法的异步返回类型（如 `UniTaskVoid` 或仅通过扩展方法提供 `GetAwaiter()` 的类型），自动回退为同步织入并输出明确的编译警告
 - 编译期为自定义 task-like 异步方法预注入 `MethodContext.TaskReturnType`，既让通用切面开箱即用，又避免常规同步/标准 `Task` 方法承担运行时反射与缓存开销：
 
 ```csharp
@@ -158,6 +158,8 @@ public class MyMoAttribute : MoAttribute
   - 将状态机捕获的异常提升为状态机字段，修复 `async` 方法与 `IAsyncEnumerable<T>`/`IAsyncEnumerator<T>` 异步迭代器在 `OnExceptionAsync`、`OnExitAsync` 或 `DisposeAsync` 挂起后未处理异常被静默吞掉的问题
   - 修复同一 `IAsyncEnumerable<T>` 实例同线程复用状态机连续枚举时，上一轮异常对象与内部迭代器引用残留导致的误重抛或重复释放问题
 - [[#110](https://github.com/inversionhourglass/Rougamo/issues/110)] 修复迭代器 `Dispose` 空引用、`current` 参数名冲突以及异步迭代器释放与返回值记录问题
+- 修复同步/异步迭代器（`IEnumerable`/`IEnumerator`/`IAsyncEnumerable<T>`/`IAsyncEnumerator<T>`）提前 `break` 或主动调用 `Dispose()`/`DisposeAsync()` 时未触发切面回调的问题：提前释放时在执行原迭代器 `finally` 后记录已产出元素（启用 `iterator-returns` 时）并触发 `OnSuccess`/`OnExit`；若内层 `finally` 抛错则触发 `OnException`/`OnExit` 后保留原始堆栈重抛并正确归还对象池
+- 修复 `Rougamo.Fody` 织入器与 `Rougamo.Analyzers` 分析器程序集版本号未与包版本同步的问题，统一由 `src/Directory.Build.props` 管理 `VersionPrefix`
 - 修复方法重试前未清理 `MethodContext` 单次执行状态的问题：重试前自动重置单次执行状态（`ReturnValue`、`ReturnValueReplaced`、`ReturnValueModifier`、`Exception`、`ExceptionHandled`、`ExceptionHandler`），同时保留跨重试上下文（`Datas`、`Arguments`、`RetryCount`），避免上一次失败的异常或返回值残留到下一次重试的 `OnSuccess`/`OnException`/`OnExit` 中：
   ```csharp
   public class RetryAttribute : MoAttribute

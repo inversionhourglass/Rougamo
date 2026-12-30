@@ -4,7 +4,6 @@ on:
     branches:
       - prerelease
 env:
-  TIMESTAMP: $(date +'%s')
   SOLUTION: Rougamo.sln
 jobs:
   publish:
@@ -37,6 +36,9 @@ jobs:
       - name: Restore NuGets
         run: dotnet restore ${{ env.SOLUTION }}
         
+      - name: Generate Timestamp
+        run: Add-Content -Path $env:GITHUB_ENV -Value "TIMESTAMP=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())"
+
       - name: Build Solution
         run: dotnet build --configuration Release --no-restore ${{ env.SOLUTION }} --version-suffix preview-${{ env.TIMESTAMP }}
 
