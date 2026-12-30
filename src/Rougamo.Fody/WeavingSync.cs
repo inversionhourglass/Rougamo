@@ -461,7 +461,7 @@ namespace Rougamo.Fody
                     }
                     else
                     {
-                        WriteWarning($"[{methodDef}] The async method returning '{methodDef.ReturnType.FullName}' does not have an accessible parameterless GetAwaiter() method, so it is woven synchronously like async void. OnSuccess/OnExit may execute before the async operation completes and OnException may not be triggered.", methodDef);
+                        WriteWarning($"[{methodDef}] The async method returning '{methodDef.ReturnType.FullName}' does not have an accessible parameterless instance GetAwaiter() method (extension-method GetAwaiter() is not supported by IL weaving), so it is woven synchronously like async void. OnSuccess/OnExit may execute before the async operation completes and OnException may not be triggered.", methodDef);
                     }
                     asyncStateMachineAttribute = attribute;
                 }
